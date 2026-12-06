@@ -202,9 +202,9 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
                 handlers.addUserScript(PasswordAutofill.userScript)
             }
             if let rules = ContentBlocker.shared.activeRuleList { handlers.add(rules) }
-            // Right-click > Inspect Element, and ⌥⌘I.
-            let developerExtras = NSSelectorFromString("setDeveloperExtrasEnabled:")
-            if config.preferences.responds(to: developerExtras) {
+            // On macOS 15 this setter is exposed with a leading underscore.
+            if config.preferences.responds(to: NSSelectorFromString("_setDeveloperExtrasEnabled:")) ||
+                config.preferences.responds(to: NSSelectorFromString("setDeveloperExtrasEnabled:")) {
                 config.preferences.setValue(true, forKey: "developerExtrasEnabled")
             }
         }
@@ -278,6 +278,7 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
         guard let tab = active else { return }
         layoutBrowser()
         if tab.url == startURL {
+            if findBar != nil { hideFindBar() }
             pushState(focus: focus)
             return
         }
@@ -754,17 +755,7 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
             } else { dragRegion = nil }
         case "window_min": view.window?.miniaturize(nil)
         case "window_max": view.window?.performZoom(nil)
-        case "clear_history_prompt":
-            guard !incognito else { return }
-            let alert = NSAlert()
-            alert.messageText = "Clear SwiftFox browsing history?"
-            alert.addButton(withTitle: "Clear History")
-            alert.addButton(withTitle: "Cancel")
-            if let window = view.window {
-                alert.beginSheetModal(for: window) { [weak self] result in
-                    if result == .alertFirstButtonReturn { self?.handleMenu("clear_history") }
-                }
-            }
+        case "clear_history_prompt": confirmClearHistory()
         case "menu": if let action = data["action"] as? String { handleMenu(action) }
         default: break
         }
@@ -790,35 +781,55 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
             bookmarksPinned.toggle()
             layoutBrowser()
             pushState()
-        case "clear_history":
-            guard !incognito else { return }
-            do {
-                try HistoryManager.shared.clearAll()
-                appDelegate?.historyCleared()
-            } catch { showError("Could not clear SwiftFox history.") }
+        case "clear_history": confirmClearHistory()
         case "print":
-            if let page = active?.webView, let window = view.window {
-                let operation = page.printOperation(with: NSPrintInfo.shared)
-                operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+            guard let window = view.window, window.attachedSheet == nil else { return }
+            guard let page = active?.webView, active?.url != startURL else {
+                showError("Print", detail: "Open a page to print it.")
+                return
             }
+            let operation = page.printOperation(with: NSPrintInfo.shared)
+            operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
         case "exit": NSApp.terminate(nil)
         default: break
         }
     }
 
+    private func confirmClearHistory() {
+        guard !incognito, let window = view.window, window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "Clear SwiftFox browsing history?"
+        alert.addButton(withTitle: "Clear History")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { [weak self] result in
+            guard let self, result == .alertFirstButtonReturn else { return }
+            do {
+                try HistoryManager.shared.clearAll()
+                self.appDelegate?.historyCleared()
+            } catch { self.showError("Could not clear SwiftFox history.") }
+        }
+    }
+
     private func showFindBar() {
-        guard let page = active?.webView else { return }
-        if findBar == nil {
-            let bar = FindBar(frame: .zero)
+        guard let page = active?.webView, active?.url != startURL else {
+            showError("Find in page", detail: "Open a page to search its text.")
+            return
+        }
+        let bar: FindBar
+        if let findBar {
+            bar = findBar
+        } else {
+            bar = FindBar(frame: .zero)
             bar.onClose = { [weak self] in self?.hideFindBar() }
             view.addSubview(bar)
             findBar = bar
             layoutBrowser()
         }
-        findBar?.page = page
-        page.evaluateJavaScript("String(window.getSelection?.() ?? '').slice(0, 200)") { [weak self] result, _ in
+        bar.page = page
+        page.evaluateJavaScript("String(window.getSelection?.() ?? '').slice(0, 200)") { [weak self, weak bar, weak page] result, _ in
+            guard let self, let bar, let page, self.findBar === bar, self.active?.webView === page else { return }
             let selection = (result as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            self?.findBar?.activate(with: selection?.contains("\n") == true ? nil : selection)
+            bar.activate(with: selection?.contains("\n") == true ? nil : selection)
         }
     }
 
@@ -834,18 +845,25 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
     }
 
     private func showWebInspector() {
-        guard let page = active?.webView, let url = page.url, isWebURL(url) else { return }
-        // WebKit has no public call for this yet; fall back to the context menu if it changes.
-        let selector = NSSelectorFromString("_showWebInspector")
-        if page.responds(to: NSSelectorFromString("_inspector")),
-           let inspector = page.value(forKey: "_inspector") as? NSObject,
-           inspector.responds(to: NSSelectorFromString("show")) {
-            inspector.perform(NSSelectorFromString("show"))
-        } else if page.responds(to: selector) {
-            page.perform(selector)
-        } else {
-            showError("Developer tools", detail: "Right-click the page and choose Inspect Element.")
+        dismissOverlay()
+        guard let active, let page = active.webView, isWebURL(active.url) else {
+            showError("Developer tools", detail: "Open a website to use Web Inspector.")
+            return
         }
+        guard let url = page.url, isWebURL(url) else {
+            showError("Developer tools", detail: "Wait for the website to load, then try again.")
+            return
+        }
+        // WebKit only exposes programmatic opening through its private inspector API.
+        let inspectorSelector = NSSelectorFromString("_inspector")
+        let showSelector = NSSelectorFromString("show")
+        guard page.responds(to: inspectorSelector),
+              let inspector = page.perform(inspectorSelector)?.takeUnretainedValue() as? NSObject,
+              inspector.responds(to: showSelector) else {
+            showError("Developer tools", detail: "Right-click the page and choose Inspect Element.")
+            return
+        }
+        inspector.perform(showSelector)
     }
 
     func historyCleared() {

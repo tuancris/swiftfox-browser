@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.2
+
+### Fixed
+- macOS: Developer Tools opens Web Inspector on loaded websites. F12 is available alongside Option-Command-I.
+- macOS: Find in Page and Print explain when a page is required. The find bar closes when switching to a blank tab.
+- macOS: Clear History uses a native confirmation dialog.
+
 ## 1.4.1
 
 ### Added

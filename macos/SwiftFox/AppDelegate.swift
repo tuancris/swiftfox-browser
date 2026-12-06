@@ -223,6 +223,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             browser.handle("reload")
             return true
         }
+        if event.charactersIgnoringModifiers?.utf16.first == UInt16(NSF12FunctionKey), keys.isEmpty {
+            browser.handle("menu", data: ["action": "devtools"])
+            return true
+        }
         if keys == [.option] && [123, 124].contains(event.keyCode) {
             browser.handle(event.keyCode == 123 ? "back" : "forward")
             return true

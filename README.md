@@ -107,7 +107,7 @@ Get the latest build from **[Releases](https://github.com/tuancris/swiftfox-brow
 | `⌘Y` | `Ctrl+H` | History |
 | `⌘F` | `Ctrl+F` | Find in page |
 | `⌘⌥L` | `Ctrl+J` | Downloads |
-| `⌘⌥I` | `Ctrl+Shift+I` / `F12` | Developer tools |
+| `⌘⌥I` / `F12` | `Ctrl+Shift+I` / `F12` | Developer tools on a website |
 | `⌘=` / `⌘-` / `⌘0` | | Zoom in / out / reset |
 
 ## Build from source
