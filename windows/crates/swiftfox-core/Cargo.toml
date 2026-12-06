@@ -1,0 +1,14 @@
+[package]
+name = "swiftfox-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Core browser logic: URL resolve, tabs, search"
+
+[dependencies]
+uuid = { version = "1", features = ["v4", "serde"] }
+urlencoding = "2"
+serde = { version = "1", features = ["derive"] }
+url = "2"

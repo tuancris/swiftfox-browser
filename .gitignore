@@ -1,0 +1,18 @@
+# Build output (never commit these)
+/target/
+/windows/target/
+/dist/
+*.dmg
+*.exe
+*.zip
+
+# macOS
+.DS_Store
+.AppleDouble
+._*
+
+# Editors
+.vscode/
+.idea/
+*.swp
+*.xcuserdatad/

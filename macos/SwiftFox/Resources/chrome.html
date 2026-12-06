@@ -1,0 +1,1035 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' swiftfox-ui: data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'" />
+<title>SwiftFox Toolbar</title>
+<style>
+  :root {
+    --tab-strip-height: 40px;
+    --tab-item-height: 36px;
+    --bg-tabstrip: #e1e8f0;
+    --bg-toolbar: #f1f3f4;
+    --bg-active-tab: #ffffff;
+    --text: #202124;
+    --text-muted: #5f6368;
+    --omnibox-bg: #ffffff;
+    --omnibox-border: #dadce0;
+    --omnibox-focus: #1a73e8;
+    --progress: #1a73e8;
+    --hover: rgba(0,0,0,.06);
+    --secure: #188038;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  [hidden] { display: none !important; }
+  button { appearance: none; -webkit-appearance: none; font-family: inherit; }
+  html, body {
+    height: 100%;
+    overflow: clip;
+    font-family: "Segoe UI", system-ui, sans-serif;
+    color: var(--text);
+    background: transparent;
+    user-select: none;
+  }
+  body { display: flex; flex-direction: column; position: relative; }
+
+  #tabstrip {
+    height: var(--tab-strip-height); background: var(--bg-tabstrip);
+    display: flex; align-items: flex-end; padding: 0 0 0 82px; flex-shrink: 0;
+  }
+  #tabs {
+    display: flex; align-items: flex-end; flex: 0 1 auto; min-width: 0;
+    max-width: calc(100% - 32px);
+    overflow-x: auto; gap: 0; height: var(--tab-item-height); scrollbar-width: none;
+  }
+  #tabs::-webkit-scrollbar { display: none; }
+  .tab {
+    display: flex; align-items: center; gap: 8px; height: var(--tab-item-height);
+    min-width: 72px; max-width: 240px; flex: 1 1 160px;
+    padding: 0 8px calc(var(--tab-strip-height) - var(--tab-item-height)) 12px;
+    border-radius: 8px 8px 0 0; color: #3c4043;
+    background: transparent; position: relative; z-index: 0;
+  }
+  .tab:not(.active):not(:first-child) { box-shadow: inset 1px 0 0 #c4c7cc; }
+  .incognito #tabstrip { background: #aab5c6; }
+  .tab.active + .tab { box-shadow: none; }
+  .tab:hover:not(.active) { background: rgba(0,0,0,.07); border-radius: 8px; box-shadow: none; }
+  .tab.active {
+    background: #fff;
+    color: var(--text);
+    z-index: 2;
+    box-shadow: none;
+  }
+  .tab.active::before, .tab.active::after {
+    content: ""; position: absolute; bottom: 0; width: 8px; height: 8px; pointer-events: none;
+  }
+  .tab.active::before {
+    left: -8px;
+    background: radial-gradient(circle at 0 0, transparent 7.5px, #fff 8px);
+  }
+  .tab.active::after {
+    right: -8px;
+    background: radial-gradient(circle at 100% 0, transparent 7.5px, #fff 8px);
+  }
+  .tab .favicon { width: 16px; height: 16px; flex-shrink: 0; display: grid; place-items: center; }
+  .tab.new-tab .favicon { background: center / 16px 16px no-repeat url('/app-icon.png'); }
+  .tab .favicon img { width: 16px; height: 16px; border-radius: 2px; }
+  .tab .spin {
+    display: none; width: 12px; height: 12px; border-radius: 50%;
+    border: 2px solid #c4c7c5; border-top-color: #5f6368;
+    animation: sfspin .7s linear infinite;
+  }
+  .tab.loading .spin { display: block; }
+  .tab.loading .favicon img { display: none; }
+  @keyframes sfspin { to { transform: rotate(360deg); } }
+  .tab.sleeping .title { opacity: .62; }
+  .tab .title { flex: 1; min-width: 0; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tab .close {
+    width: 22px; height: 22px; flex-shrink: 0; border: 0; border-radius: 50%; background: transparent;
+    color: var(--text-muted); cursor: pointer; opacity: 0; font-size: 14px; line-height: 1;
+    display: grid; place-items: center;
+  }
+  .tab:hover .close, .tab.active .close, .tab:focus-within .close { opacity: 1; }
+  .tab .close:hover { background: rgba(0,0,0,.08); }
+  #new-tab {
+    width: 28px; height: 28px; margin: 0 0 0 3px; border: 0; border-radius: 50%;
+    background: transparent; cursor: pointer; flex-shrink: 0;
+    align-self: center; color: #3c4043;
+    display: grid; place-items: center; padding: 0;
+  }
+  #new-tab:hover { background: rgba(0,0,0,.08); }
+  button:focus-visible, .tab:focus-visible { outline: 2px solid var(--omnibox-focus); outline-offset: -2px; }
+  #new-tab svg, .nav-btn svg, #star svg { display: block; }
+
+  #toolbar {
+    height: 42px; background: #fff; display: flex; align-items: center;
+    gap: 4px; padding: 0 8px; flex-shrink: 0;
+  }
+  .nav-btn {
+    width: 32px; height: 32px; border: 0; border-radius: 50%; background: transparent;
+    cursor: pointer; display: grid; place-items: center; color: #3c4043; padding: 0;
+  }
+  .nav-btn:hover:not(:disabled) { background: var(--hover); }
+  .nav-btn:disabled { opacity: .38; cursor: default; }
+  #reload .ico-stop, #star .ico-on { display: none !important; }
+  #reload.loading .ico-reload { display: none !important; }
+  #reload.loading .ico-stop { display: block !important; }
+  #star.on .ico-off { display: none; }
+  #star.on .ico-on { display: block !important; }
+
+  #omnibox-wrap {
+    flex: 1; height: 34px; display: flex; align-items: center; gap: 8px;
+    padding: 0 12px; margin: 0 6px; background: var(--omnibox-bg);
+    border: 1px solid var(--omnibox-border); border-radius: 999px;
+  }
+  #omnibox-wrap:has(#omnibox:focus) { border-color: var(--omnibox-focus); box-shadow: 0 0 0 1px var(--omnibox-focus); }
+  #lock { width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; font-size: 12px; color: var(--text-muted); }
+  #site-toggle {
+    width: 26px; height: 26px; display: grid; place-items: center; flex-shrink: 0;
+    border: 0; border-radius: 50%; padding: 0; margin: 0 -5px;
+    color: #374151; background: #eef1f5; cursor: pointer;
+  }
+  #site-toggle:hover, #site-toggle[aria-expanded="true"] { background: #dfe6ed; }
+  #lock img { width: 16px; height: 16px; display: block; }
+  #omnibox { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font-size: 13px; font-family: inherit; }
+  #omnibox::placeholder { color: #80868b; }
+  #star {
+    width: 28px; height: 28px; border: 0; border-radius: 50%; background: transparent;
+    cursor: pointer; color: #5f6368; display: grid; place-items: center; padding: 0;
+  }
+  #star.on { color: #f9ab00; }
+  #star:hover { background: var(--hover); }
+  #menu-btn {
+    width: 30px; height: 30px; border: 0; border-radius: 50%; background: transparent;
+    font-size: 18px; cursor: pointer; letter-spacing: 1px;
+  }
+  #menu-btn:hover { background: var(--hover); }
+
+  /* Bookmark bar — hidden by default (Chrome-like). Only appears with ⇧⌘B */
+  #bookmarks {
+    height: 28px; background: #fff; display: none; align-items: center; gap: 2px;
+    padding: 0 8px; border-bottom: none; flex-shrink: 0; overflow: hidden;
+  }
+  #bookmarks.show { display: flex; }
+  #bookmarks:empty::after {
+    content: "Bookmarks you save with ★ appear here";
+    color: #9aa0a6; font-size: 12px; padding-left: 4px;
+  }
+  .bm {
+    border: 0; background: transparent; height: 26px; padding: 0 8px; border-radius: 4px;
+    font-size: 12px; font-family: inherit; color: var(--text); cursor: pointer;
+    white-space: nowrap; max-width: 160px; overflow: hidden; text-overflow: ellipsis;
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .bm img { width: 14px; height: 14px; border-radius: 2px; flex-shrink: 0; }
+  .bm:hover { background: var(--hover); }
+
+  #progress {
+    position: absolute; left: 0; right: 0; top: calc(var(--chrome-height, 82px) - 2px); height: 2px;
+    overflow: hidden; background: transparent; pointer-events: none; z-index: 4;
+  }
+  #progress.done { visibility: hidden; }
+  #progress-bar { height: 100%; width: 0%; background: var(--progress); opacity: 0; }
+
+  #start-page {
+    position: absolute;
+    inset: var(--chrome-height, 110px) 0 0;
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    gap: 22px;
+    padding: 20px 24px clamp(40px, 14vh, 130px);
+    background: radial-gradient(ellipse at 50% 43%, #fff6ee 0, #fdfbf9 55%, #fafafa 100%);
+  }
+  .incognito #start-page { background: #f3f6fa; }
+  #start-mark { width: 72px; height: 72px; }
+  #start-search {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: min(100%, 620px);
+    min-height: 54px;
+    padding: 5px 6px 5px 17px;
+    border: 1px solid #e1dcd7;
+    border-radius: 30px;
+    background: #fff;
+    box-shadow: 0 3px 12px rgba(48, 31, 20, .08);
+  }
+  #start-search:focus-within {
+    border-color: #b55a26;
+    box-shadow: 0 0 0 2px rgba(181, 90, 38, .18);
+  }
+  #start-provider, #start-provider img { width: 18px; height: 18px; flex: 0 0 18px; }
+  #start-query {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    outline: none;
+    background: transparent;
+    color: #202124;
+    font: inherit;
+    font-size: 16px;
+  }
+  #start-query::placeholder { color: #66615d; }
+  #start-submit {
+    flex: 0 0 40px;
+    height: 40px;
+    border: 0;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    color: #7a3619;
+    background: #fce8da;
+    cursor: pointer;
+  }
+  #start-submit:hover { background: #f9dac5; }
+
+  /* Full-height overlay host so the ⋮ menu is NOT clipped by chrome webview */
+  #overlay {
+    display: none; flex: 1; position: relative; min-height: 0; z-index: 6;
+    background: transparent;
+  }
+  #overlay.open { display: block; }
+  #menu-backdrop {
+    position: absolute; inset: 0; background: transparent; cursor: default;
+  }
+  #suggest {
+    display: none;
+    position: absolute;
+    top: 6px;
+    left: 150px;
+    right: 52px;
+    max-height: 380px;
+    overflow: auto;
+    background: #fff;
+    border: 1px solid #dadce0;
+    border-radius: 12px;
+    box-shadow: 0 8px 28px rgba(0,0,0,.28);
+    z-index: 30;
+    padding: 6px 0;
+  }
+  #suggest.open { display: block; }
+  .sg {
+    width: 100%;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    padding: 8px 14px;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .sg.active, .sg:hover { background: #f1f3f4; }
+  .sg b { font-size: 14px; font-weight: 500; color: #202124; }
+  .sg span { font-size: 12px; color: #5f6368; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sg i { font-style: normal; color: #1a73e8; font-size: 11px; }
+
+  #tab-context {
+    position: fixed; width: 168px; z-index: 40; padding: 5px 0;
+    background: #fff; border: 1px solid #dadce0; border-radius: 8px;
+    box-shadow: 0 4px 14px rgba(0,0,0,.22);
+  }
+  #tab-context .mi:focus-visible { background: #f1f3f4; }
+  #menu { display: none; }
+  #overlay.menu #menu { display: block; }
+  #site-panel {
+    position: fixed; z-index: 40; width: 296px; max-width: calc(100vw - 16px);
+    max-height: calc(100vh - var(--site-top) - 8px); overflow: auto;
+    padding: 10px 12px 8px; color: #252c35; background: #fff;
+    border: 1px solid #dce2ea; border-top: 3px solid #d89467; border-radius: 12px;
+    box-shadow: 0 8px 24px rgba(30,41,59,.19);
+  }
+  .site-heading { display: flex; align-items: center; gap: 8px; padding: 0 2px; }
+  #site-host { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+  #site-close { flex-shrink: 0; width: 26px; height: 26px; font-size: 18px; line-height: 1; }
+  .site-connection { display: flex; align-items: flex-start; gap: 10px; padding: 10px 4px; }
+  #site-protocol {
+    padding: 2px 5px; border-radius: 4px; background: #eef1f5;
+    font-size: 10px; font-weight: 650; letter-spacing: .03em;
+  }
+  #site-protocol.insecure { background: #ffebe4; color: #873f25; }
+  #site-description { margin: 1px 0 0; color: #475569; font-size: 12px; }
+  #site-address {
+    width: 100%; padding: 8px 9px; border: 0; border-radius: 6px;
+    background: #f3f5f8; color: inherit; text-align: left; cursor: pointer; font: inherit;
+  }
+  #site-address:hover { background: #e8edf3; }
+  #menu {
+    position: absolute; top: 0; right: 8px; width: 280px; max-height: calc(100% - 8px);
+    overflow-y: auto; background: #fff; border: 1px solid #dadce0; border-radius: 8px;
+    box-shadow: 0 8px 28px rgba(0,0,0,.28); padding: 6px 0; z-index: 20;
+  }
+  .mi {
+    width: 100%; text-align: left; border: 0; background: transparent;
+    padding: 9px 16px; font-size: 13px; cursor: pointer; color: var(--text);
+    display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  }
+  .mi:hover { background: #f1f3f4; }
+  .mi .k { color: var(--text-muted); font-size: 11px; white-space: nowrap; }
+  .sep { height: 1px; background: #e8eaed; margin: 4px 0; }
+  .zoom-row { display: flex; align-items: center; justify-content: space-between; padding: 6px 16px; gap: 8px; font-size: 13px; }
+  .zoom-row button {
+    width: 28px; height: 28px; border: 1px solid #dadce0; border-radius: 4px;
+    background: #fff; cursor: pointer; font-size: 16px;
+  }
+  .zoom-row button:hover { background: #f1f3f4; }
+</style>
+</head>
+<body>
+  <div id="tabstrip">
+    <div id="tabs"></div>
+    <button id="new-tab" title="New Tab (⌘T)" aria-label="New tab">
+      <svg width="18" height="18" viewBox="0 0 24 24"><path fill="currentColor" d="M11 5h2v14h-2zM5 11h14v2H5z"/></svg>
+    </button>
+  </div>
+
+  <div id="toolbar">
+    <button class="nav-btn" id="back" title="Back (⌥←)" disabled>
+      <svg width="18" height="18" viewBox="0 0 24 24"><path fill="currentColor" d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>
+    </button>
+    <button class="nav-btn" id="forward" title="Forward (⌥→)" disabled>
+      <svg width="18" height="18" viewBox="0 0 24 24"><path fill="currentColor" d="M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z"/></svg>
+    </button>
+    <button class="nav-btn" id="reload" title="Reload (⌘R)">
+      <svg class="ico-reload" width="18" height="18" viewBox="0 0 24 24"><path fill="currentColor" d="M17.65 6.35A7.96 7.96 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
+      <svg class="ico-stop" width="16" height="16" viewBox="0 0 24 24"><path fill="currentColor" d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+    </button>
+    <button class="nav-btn" id="home" title="Home">
+      <svg width="18" height="18" viewBox="0 0 24 24"><path fill="currentColor" d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
+    </button>
+    <div id="omnibox-wrap">
+      <span id="lock" title="Search"></span>
+      <button id="site-toggle" type="button" title="Site information" aria-label="Site information"
+              aria-haspopup="dialog" aria-controls="site-panel" aria-expanded="false" hidden>
+        <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <path d="M3 6.5h7m4 0h3M3 13.5h3m4 0h7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          <circle cx="12" cy="6.5" r="2" stroke="currentColor" stroke-width="1.5"/>
+          <circle cx="8" cy="13.5" r="2" stroke="currentColor" stroke-width="1.5"/>
+        </svg>
+      </button>
+      <input id="omnibox" type="text" spellcheck="false" autocomplete="off"
+             placeholder="Search Google or type a URL" />
+      <button id="star" title="Bookmark this tab">
+        <svg class="ico-off" width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="m12 3.6 2.3 4.7 5.2.8-3.8 3.6.9 5.2L12 15.4 7.4 17.9l.9-5.2L4.5 9.1l5.2-.8L12 3.6z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+        <svg class="ico-on" width="18" height="18" viewBox="0 0 24 24"><path fill="#f9ab00" d="m12 2.8 2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 16.2 6.7 18.9l1-5.8L3.5 9l5.9-.9L12 2.8z"/></svg>
+      </button>
+    </div>
+    <button id="menu-btn" title="Customize and control SwiftFox">⋮</button>
+  </div>
+
+  <div id="bookmarks"></div>
+  <div id="progress"><div id="progress-bar"></div></div>
+
+  <main id="start-page" hidden>
+    <img id="start-mark" src="/app-icon.png" alt="SwiftFox">
+    <form id="start-search" role="search" aria-label="Search Google">
+      <span id="start-provider" aria-hidden="true"></span>
+      <input id="start-query" type="text" enterkeyhint="search" autocomplete="off" autocapitalize="off"
+             spellcheck="false" aria-label="Search Google or type a URL"
+             placeholder="Search Google">
+      <button id="start-submit" type="submit" aria-label="Search">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle cx="10.5" cy="10.5" r="6" stroke="currentColor" stroke-width="1.8"/>
+          <path d="m15 15 4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </form>
+  </main>
+
+  <div id="overlay">
+    <div id="menu-backdrop"></div>
+    <section id="site-panel" role="dialog" aria-label="Site information" hidden>
+      <div class="site-heading">
+        <strong id="site-host" dir="ltr"></strong>
+        <button class="nav-btn" id="site-close" type="button" aria-label="Close site information">×</button>
+      </div>
+      <div class="site-connection">
+        <span id="site-protocol"></span>
+        <p id="site-description"></p>
+      </div>
+      <button id="site-address" type="button">Show full address</button>
+    </section>
+    <div id="tab-context" hidden>
+      <button id="duplicate-tab" type="button" class="mi">Duplicate tab</button>
+      <button id="sleep-tab" type="button" class="mi">Put tab to sleep</button>
+      <button id="keep-awake" type="button" class="mi">Keep tab awake</button>
+    </div>
+    <div id="suggest"></div>
+    <div id="menu">
+      <button class="mi" data-action="new_tab">New tab <span class="k">⌘T</span></button>
+      <button class="mi" data-action="new_window">New window</button>
+      <button class="mi" data-action="incognito">New Incognito window <span class="k">⇧⌘N</span></button>
+      <div class="sep"></div>
+      <button class="mi" data-action="history">History <span class="k">⌘Y</span></button>
+      <button class="mi" data-action="bookmarks">Bookmarks</button>
+      <div class="sep"></div>
+      <div class="zoom-row">
+        <span>Zoom</span>
+        <span style="display:flex;align-items:center;gap:6px">
+          <button type="button" id="zoom-out" title="Zoom out">−</button>
+          <span id="zoom-label">100%</span>
+          <button type="button" id="zoom-in" title="Zoom in">+</button>
+        </span>
+      </div>
+      <div class="sep"></div>
+      <button class="mi" data-action="print">Print… <span class="k">⌘P</span></button>
+      <div class="sep"></div>
+      <button class="mi" data-action="clear_history">Clear history… <span class="k">⇧⌘Del</span></button>
+      <button class="mi" data-action="toggle_bookmarks">Show bookmarks bar <span class="k">⇧⌘B</span></button>
+      <div class="sep"></div>
+      <button class="mi" data-action="about">About SwiftFox</button>
+      <button class="mi" data-action="exit">Exit <span class="k">⌘Q</span></button>
+    </div>
+  </div>
+
+<script>
+  const send = (payload) => {
+    try { window.webkit.messageHandlers.toolbar.postMessage(payload); }
+    catch (e) { console.error(e); }
+  };
+
+  let state = {
+    tabs: [], activeId: null, url: '', title: '',
+    canBack: false, canForward: false, loading: false, progress: 0,
+    bookmarked: false, bookmarks: [], bookmarksVisible: false, bookmarksPinned: false, zoom: 1
+  };
+
+  const els = {
+    tabs: document.getElementById('tabs'),
+    omnibox: document.getElementById('omnibox'),
+    lock: document.getElementById('lock'),
+    back: document.getElementById('back'),
+    forward: document.getElementById('forward'),
+    reload: document.getElementById('reload'),
+    star: document.getElementById('star'),
+    bookmarks: document.getElementById('bookmarks'),
+    progress: document.getElementById('progress'),
+    progressBar: document.getElementById('progress-bar'),
+    overlay: document.getElementById('overlay'),
+    menu: document.getElementById('menu'),
+    zoomLabel: document.getElementById('zoom-label'),
+    toggleBm: document.querySelector('[data-action="toggle_bookmarks"]'),
+  };
+
+  const GOOGLE_G = '<img alt="Google" src="data:image/svg+xml;utf8,' + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.3 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.1 8 3l5.7-5.7C34.2 6.1 29.4 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 16 19 12 24 12c3.1 0 5.8 1.1 8 3l5.7-5.7C34.2 6.1 29.4 4 24 4 16.3 4 9.6 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.3 35.3 26.8 36 24 36c-5.3 0-9.7-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-1.1 3.1-3.6 5.5-6.7 6.6l.1.1 6.2 5.2C36.8 40.2 44 35 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg>'
+  ) + '" />';
+
+  function isNewTab(url) {
+    return url === 'swiftfox://newtab';
+  }
+
+  function fullAddress(url) {
+    return isNewTab(url) ? '' : (url || '');
+  }
+
+  function displayUrl(url) {
+    const full = fullAddress(url);
+    if (!/^https:\/\//i.test(full)) return full;
+    try {
+      const parsed = new URL(full);
+      if (!parsed.hostname || parsed.username || parsed.password) return full;
+      const compact = full.replace(/^https:\/\//i, '').replace(/^www\.(?=[^/?#:])/i, '');
+      return /^[^/?#]+\/$/.test(compact) ? compact.slice(0, -1) : compact;
+    } catch (_) {
+      return full;
+    }
+  }
+
+  function beginAddressEdit() {
+    if (!editingOmnibox && els.omnibox.value === displayUrl(state.url)) {
+      els.omnibox.value = fullAddress(state.url);
+    }
+    editingOmnibox = true;
+  }
+
+  let suggestions = [];
+  let suggestIndex = -1;
+  let menuIsOpen = false;
+  let tabMenuId = null;
+  const siteToggle = document.getElementById('site-toggle');
+  const sitePanel = document.getElementById('site-panel');
+  const siteClose = document.getElementById('site-close');
+
+  function showSitePanel(show) {
+    sitePanel.hidden = !show;
+    siteToggle.setAttribute('aria-expanded', String(show));
+  }
+
+  function openSitePanel() {
+    if (!sitePanel.hidden) {
+      setMenuOpen(false);
+      return;
+    }
+    if (!/^https?:\/\//i.test(state.url)) return;
+    const url = new URL(state.url);
+    const usesHTTPS = url.protocol === 'https:';
+    const protocol = document.getElementById('site-protocol');
+    document.getElementById('site-host').textContent = url.host;
+    protocol.textContent = usesHTTPS ? 'HTTPS' : 'HTTP';
+    protocol.classList.toggle('insecure', !usesHTTPS);
+    document.getElementById('site-description').textContent = usesHTTPS
+      ? 'This page uses a secure HTTPS connection.'
+      : 'This HTTP connection is not encrypted.';
+    const anchor = siteToggle.getBoundingClientRect();
+    const panelWidth = Math.min(296, window.innerWidth - 16);
+    const top = (anchor.bottom + 6) + 'px';
+    sitePanel.style.left = Math.max(8, Math.min(anchor.left, window.innerWidth - panelWidth - 8)) + 'px';
+    sitePanel.style.top = top;
+    sitePanel.style.setProperty('--site-top', top);
+    setMenuOpen(true, null, true);
+    siteClose.focus();
+  }
+  const tabContext = document.getElementById('tab-context');
+  const duplicateTab = document.getElementById('duplicate-tab');
+  const sleepTab = document.getElementById('sleep-tab');
+  const keepAwake = document.getElementById('keep-awake');
+
+  function renderSuggestions() {
+    const box = document.getElementById('suggest');
+    box.innerHTML = '';
+    suggestions.forEach((row, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'sg' + (i === suggestIndex ? ' active' : '');
+      const title = document.createElement('b');
+      title.textContent = row.title || row.url;
+      const url = document.createElement('span');
+      url.textContent = row.url;
+      const kind = document.createElement('i');
+      kind.textContent = row.kind === 'bookmark' ? 'Bookmark' : 'History';
+      b.appendChild(title);
+      b.appendChild(url);
+      b.appendChild(kind);
+      b.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        submitOmnibox(row.url);
+      });
+      box.appendChild(b);
+    });
+    box.classList.toggle('open', suggestions.length > 0);
+    els.overlay.classList.toggle('open', menuIsOpen || suggestions.length > 0);
+    send({ cmd: 'suggestions_overlay', open: !menuIsOpen && suggestions.length > 0 });
+  }
+
+  function setMenuOpen(open, tabId = null, site = false) {
+    menuIsOpen = !!open;
+    tabMenuId = menuIsOpen ? tabId : null;
+    tabContext.hidden = tabMenuId === null;
+    if (menuIsOpen) {
+      suggestions = [];
+      suggestIndex = -1;
+      document.getElementById('suggest').classList.remove('open');
+    }
+    showSitePanel(menuIsOpen && site);
+    els.overlay.classList.toggle('menu', menuIsOpen && tabMenuId === null && !site);
+    els.overlay.classList.toggle('open', menuIsOpen || suggestions.length > 0);
+    send({ cmd: 'chrome_overlay', open: menuIsOpen });
+  }
+
+  function tabLabel(tab) {
+    if (isNewTab(tab.url)) return 'New Tab';
+    if (tab.title && tab.title !== 'about:blank') return tab.title;
+    try {
+      const host = new URL(tab.url).hostname.replace(/^www\./, '');
+      if (host && host !== 'swiftfox') return host;
+    } catch (_) {}
+    return 'New Tab';
+  }
+
+  function openTabMenu(tab, anchor, x) {
+    const current = state.tabs.find(item => item.id === tab.id);
+    if (!current) return;
+    sleepTab.hidden = current.id === state.activeId || current.sleeping || current.keepAwake || isNewTab(current.url);
+    keepAwake.hidden = isNewTab(current.url);
+    keepAwake.textContent = current.keepAwake ? 'Allow tab to sleep' : 'Keep tab awake';
+    const rect = anchor.getBoundingClientRect();
+    tabContext.style.left = Math.max(4, Math.min(window.innerWidth - 172, x)) + 'px';
+    tabContext.style.top = rect.bottom + 'px';
+    setMenuOpen(true, tab.id);
+    duplicateTab.focus();
+  }
+
+  for (const [button, command] of [
+    [duplicateTab, 'duplicate_tab'], [sleepTab, 'sleep_tab'], [keepAwake, 'keep_tab_awake']
+  ]) {
+    button.addEventListener('click', () => {
+      const id = tabMenuId;
+      setMenuOpen(false);
+      if (id) send({ cmd: command, id });
+    });
+  }
+
+  function buildTab(tab) {
+    const el = document.createElement('div');
+    el.className = 'tab';
+    el.dataset.id = tab.id;
+    el.setAttribute('role', 'tab');
+    el.tabIndex = -1;
+    el.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      openTabMenu(tab, el, event.clientX);
+    });
+    el.addEventListener('keydown', (event) => {
+      if (event.target === el && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
+        event.preventDefault();
+        openTabMenu(tab, el, el.getBoundingClientRect().left);
+        return;
+      }
+      if (event.target !== el || !['Enter', ' '].includes(event.key)) return;
+      event.preventDefault();
+      send({ cmd: 'select_tab', id: tab.id });
+    });
+    el.innerHTML = '<span class="favicon"><span class="spin"></span></span><span class="title"></span><button class="close" title="Close">×</button>';
+    el.addEventListener('mousedown', (e) => {
+      if (e.button === 1) { e.preventDefault(); send({ cmd: 'close_tab', id: tab.id }); return; }
+      if (e.button !== 0 || e.target.closest('.close')) return;
+      send({ cmd: 'select_tab', id: tab.id });
+    });
+    el.querySelector('.close').addEventListener('click', (e) => {
+      e.stopPropagation();
+      send({ cmd: 'close_tab', id: tab.id });
+    });
+    return el;
+  }
+
+  const faviconCache = new Map();
+  function renderTabs(revealActive = false) {
+    const wanted = new Set(state.tabs.map(tab => tab.id));
+    const nodes = new Map([...els.tabs.children].map(el => [el.dataset.id, el]));
+    document.getElementById('tabs').setAttribute('role', 'tablist');
+    [...els.tabs.children].forEach(el => {
+      if (!wanted.has(el.dataset.id)) {
+        faviconCache.delete(el.dataset.id);
+        el.remove();
+      }
+    });
+    state.tabs.forEach(({ id }, i) => {
+      let el = nodes.get(id);
+      if (!el) {
+        el = buildTab(state.tabs[i]);
+        nodes.set(id, el);
+        const before = els.tabs.children[i] || null;
+        els.tabs.insertBefore(el, before);
+      } else if (els.tabs.children[i] !== el) {
+        els.tabs.insertBefore(el, els.tabs.children[i] || null);
+      }
+    });
+    state.tabs.forEach(tab => {
+      const el = nodes.get(tab.id);
+      if (!el) return;
+      const active = tab.id === state.activeId;
+      el.classList.toggle('active', active);
+      el.classList.toggle('new-tab', isNewTab(tab.url));
+      el.tabIndex = active ? 0 : -1;
+      el.setAttribute('aria-selected', String(active));
+      if (active && revealActive) {
+        const strip = els.tabs.getBoundingClientRect();
+        const bounds = el.getBoundingClientRect();
+        if (bounds.left < strip.left) els.tabs.scrollLeft += bounds.left - strip.left;
+        else if (bounds.right > strip.right) els.tabs.scrollLeft += bounds.right - strip.right;
+      }
+      el.classList.toggle('loading', !!tab.is_loading);
+      el.classList.toggle('sleeping', !!tab.sleeping);
+      const title = el.querySelector('.title');
+      const label = tabLabel(tab);
+      const tooltip = tab.sleeping ? label + ' (sleeping)' : label;
+      if (el.title !== tooltip) el.title = tooltip;
+      if (el.getAttribute('aria-label') !== tooltip) el.setAttribute('aria-label', tooltip);
+      if (title.textContent !== label) title.textContent = label;
+      const internal = (tab.url || '').startsWith('swiftfox://');
+      const fav = internal ? '' : (faviconCache.get(tab.id) || '');
+      let img = el.querySelector('.favicon img');
+      if (fav) {
+        if (!img) {
+          img = document.createElement('img');
+          img.alt = '';
+          el.querySelector('.favicon').appendChild(img);
+        }
+        if (img.getAttribute('src') !== fav) img.src = fav;
+      } else if (img) {
+        img.remove();
+      }
+    });
+  }
+
+  let bookmarkSig = '';
+  function renderBookmarks() {
+    els.bookmarks.classList.toggle('show', !!state.bookmarksVisible);
+    document.body.style.setProperty('--chrome-height', state.bookmarksVisible ? '110px' : '82px');
+    const sig = (state.bookmarksVisible ? '1' : '0') + (state.bookmarksPinned ? 'P' : 'A') + '|'
+      + (state.bookmarks || []).map(b => b.title + '\t' + b.url).join('\n');
+    if (sig === bookmarkSig) return;
+    bookmarkSig = sig;
+    els.bookmarks.innerHTML = '';
+    (state.bookmarks || []).forEach(bm => {
+      const b = document.createElement('button');
+      b.className = 'bm';
+      b.title = bm.url;
+      const span = document.createElement('span');
+      span.textContent = bm.title || bm.url;
+      b.appendChild(span);
+      b.addEventListener('click', () => send({ cmd: 'navigate', url: bm.url }));
+      els.bookmarks.appendChild(b);
+    });
+    if (els.toggleBm) {
+      // Pin = always show. Auto = only on New Tab (Chrome-like).
+      els.toggleBm.innerHTML = (state.bookmarksPinned
+        ? 'Show bookmarks bar on New Tab only'
+        : 'Always show bookmarks bar')
+        + ' <span class="k">⇧⌘B</span>';
+    }
+  }
+
+  let editingOmnibox = false;
+
+  function renderToolbar(forceUrl) {
+    // Never overwrite text the user is in the middle of typing.
+    // A tab switch is not typing: the closed tab's URL must not stay in this box.
+    if (forceUrl || (!editingOmnibox && document.activeElement !== els.omnibox)) {
+      const address = displayUrl(state.url);
+      if (els.omnibox.value !== address) els.omnibox.value = address;
+      if (forceUrl) {
+        els.omnibox.setCustomValidity('');
+        const end = els.omnibox.value.length;
+        els.omnibox.setSelectionRange(end, end);
+        if (document.activeElement === els.omnibox) els.omnibox.blur();
+      }
+    }
+    els.back.disabled = !state.canBack;
+    els.forward.disabled = !state.canForward;
+    els.reload.classList.toggle('loading', !!state.loading);
+    els.star.classList.toggle('on', !!state.bookmarked);
+    els.zoomLabel.textContent = Math.round((state.zoom || 1) * 100) + '%';
+
+    const url = state.url || '';
+    let mode = 'search';
+    document.getElementById('start-page').hidden = !isNewTab(url);
+    if (isNewTab(url)) mode = 'google';
+    else if (/^https?:\/\//i.test(url)) mode = 'site';
+    else if (url.startsWith('swiftfox://')) mode = 'page';
+    siteToggle.hidden = mode !== 'site';
+    els.lock.hidden = mode === 'site';
+    if (els.lock.dataset.mode !== mode) {
+      els.lock.dataset.mode = mode;
+      if (mode === 'google') {
+        els.lock.innerHTML = GOOGLE_G;
+        els.lock.title = 'Google';
+      } else if (mode === 'page') {
+        els.lock.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M7 3.5h7l5 5V20a1.5 1.5 0 0 1-1.5 1.5h-10.5A1.5 1.5 0 0 1 5.5 20V5A1.5 1.5 0 0 1 7 3.5z" stroke="#5f6368" stroke-width="1.6"/><path d="M14 3.5V9h5.5" stroke="#5f6368" stroke-width="1.6"/></svg>';
+        els.lock.title = 'SwiftFox page';
+      } else if (mode === 'search') {
+        els.lock.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="6" stroke="#5f6368" stroke-width="1.8"/><path d="m16 16 4 4" stroke="#5f6368" stroke-width="1.8" stroke-linecap="round"/></svg>';
+        els.lock.title = 'Search';
+      }
+    }
+
+    els.reload.title = state.loading ? 'Stop loading' : 'Reload (⌘R)';
+    els.star.disabled = !/^https?:/i.test(url);
+    renderProgress(state.progress);
+  }
+
+  function renderProgress(percent) {
+    if (percent > 0) {
+      els.progress.classList.remove('done');
+      els.progressBar.style.width = percent + '%';
+      els.progressBar.style.opacity = '1';
+    } else {
+      els.progress.classList.add('done');
+      els.progressBar.style.opacity = '0';
+      els.progressBar.style.width = '0%';
+    }
+  }
+
+  function focusOmnibox(fromShortcut) {
+    if (!sitePanel.hidden) setMenuOpen(false);
+    // Opening History/Passwords must not paint the address blue.
+    // ⌘L still selects, same as clicking the bar.
+    if (!fromShortcut && !isNewTab(state.url) && (state.url || '').startsWith('swiftfox://')) return;
+    beginAddressEdit();
+    els.omnibox.focus();
+    if (isNewTab(state.url) && !els.omnibox.value) els.omnibox.setSelectionRange(0, 0);
+    else els.omnibox.select();
+  }
+
+  window.__sf = {
+    update(next) {
+      const prevId = state.activeId;
+      const prevURL = state.url;
+      state = Object.assign(state, next);
+      if (!sitePanel.hidden && (state.activeId !== prevId || state.url !== prevURL)) setMenuOpen(false);
+      for (const [id, icon] of Object.entries(next.icons || {})) faviconCache.set(id, icon);
+      document.body.classList.toggle('incognito', !!state.incognito);
+      document.querySelector('[data-action="clear_history"]').hidden = !!state.incognito;
+      const tabChanged = state.activeId !== prevId;
+      if (tabChanged) {
+        document.getElementById('start-query').value = '';
+        editingOmnibox = false;
+        suggestions = [];
+        suggestIndex = -1;
+        menuIsOpen = false;
+        tabMenuId = null;
+        tabContext.hidden = true;
+        els.overlay.classList.remove('open', 'menu');
+        document.getElementById('suggest').classList.remove('open');
+      }
+      if (tabChanged || next.tabs || next.icons) renderTabs(tabChanged);
+      renderToolbar(tabChanged);
+      renderBookmarks();
+      if (next.focusOmnibox) {
+        if (isNewTab(state.url) || !(state.url || '').startsWith('swiftfox://')) focusOmnibox();
+      }
+    },
+    setProgress(percent) {
+      state.progress = percent;
+      renderProgress(percent);
+    },
+    dismiss() {
+      showSitePanel(false);
+      menuIsOpen = false;
+      tabMenuId = null;
+      tabContext.hidden = true;
+      suggestions = [];
+      suggestIndex = -1;
+      els.overlay.classList.remove('open', 'menu');
+      document.getElementById('suggest').classList.remove('open');
+    },
+    focusOmnibox,
+    invalidAddress(input) {
+      els.omnibox.value = input;
+      els.omnibox.focus();
+      els.omnibox.setCustomValidity('Enter a valid web address.');
+      els.omnibox.reportValidity();
+    },
+    setSuggestions(list, query) {
+      if (menuIsOpen || (list.length && (document.activeElement !== els.omnibox || els.omnibox.value !== query))) return;
+      suggestions = Array.isArray(list) ? list : [];
+      suggestIndex = -1;
+      renderSuggestions();
+    }
+  };
+
+  document.getElementById('start-provider').innerHTML = GOOGLE_G;
+  document.getElementById('start-search').addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!isNewTab(state.url)) return;
+    const input = document.getElementById('start-query');
+    const value = input.value.trim();
+    if (!value) {
+      input.focus();
+      return;
+    }
+    input.blur();
+    submitOmnibox(value);
+  });
+  document.getElementById('new-tab').addEventListener('click', () => send({ cmd: 'new_tab' }));
+  const newTabButton = document.getElementById('new-tab');
+  new ResizeObserver(() => {
+    send({ cmd: 'drag_region',
+           left: newTabButton.getBoundingClientRect().right,
+           right: document.getElementById('tabstrip').getBoundingClientRect().right });
+  }).observe(document.getElementById('tabs'));
+  new ResizeObserver(() => {
+    send({ cmd: 'drag_region',
+           left: newTabButton.getBoundingClientRect().right,
+           right: document.getElementById('tabstrip').getBoundingClientRect().right });
+  }).observe(document.getElementById('tabstrip'));
+  els.back.addEventListener('click', () => send({ cmd: 'back' }));
+  els.forward.addEventListener('click', () => send({ cmd: 'forward' }));
+  els.reload.addEventListener('click', () => send({ cmd: 'reload' }));
+  document.getElementById('home').addEventListener('click', () => send({ cmd: 'home' }));
+  els.star.addEventListener('click', () => send({ cmd: 'toggle_bookmark' }));
+
+  siteToggle.addEventListener('click', openSitePanel);
+  siteClose.addEventListener('click', () => {
+    setMenuOpen(false);
+    siteToggle.focus();
+  });
+  document.getElementById('site-address').addEventListener('click', () => {
+    setMenuOpen(false);
+    focusOmnibox();
+  });
+  document.getElementById('menu-btn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    setMenuOpen(!menuIsOpen || tabMenuId !== null || !sitePanel.hidden);
+  });
+  window.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && menuIsOpen) {
+      const trigger = sitePanel.hidden
+        ? [...els.tabs.children].find(tab => tab.dataset.id === tabMenuId)
+        : siteToggle;
+      setMenuOpen(false);
+      trigger?.focus();
+    }
+  });
+  document.getElementById('menu-backdrop').addEventListener('click', () => {
+    setMenuOpen(false);
+    suggestions = [];
+    renderSuggestions();
+    send({ cmd: 'suggest', q: '' });
+  });
+
+  function clearHistory() {
+    if (!state.incognito && window.confirm('Clear SwiftFox browsing history?')) {
+      send({ cmd: 'menu', action: 'clear_history' });
+    }
+  }
+
+  document.querySelectorAll('#menu .mi').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setMenuOpen(false);
+      if (btn.dataset.action === 'clear_history') clearHistory();
+      else send({ cmd: 'menu', action: btn.dataset.action });
+    });
+  });
+  document.getElementById('zoom-in').addEventListener('click', (e) => {
+    e.stopPropagation();
+    send({ cmd: 'zoom', delta: 0.1 });
+  });
+  document.getElementById('zoom-out').addEventListener('click', (e) => {
+    e.stopPropagation();
+    send({ cmd: 'zoom', delta: -0.1 });
+  });
+
+  let suggestTimer;
+  function submitOmnibox(url) {
+    clearTimeout(suggestTimer);
+    editingOmnibox = false;
+    suggestions = [];
+    suggestIndex = -1;
+    renderSuggestions();
+    els.omnibox.blur();
+    send({ cmd: 'navigate', url });
+  }
+
+  function scheduleSuggestions() {
+    clearTimeout(suggestTimer);
+    suggestIndex = -1;
+    suggestTimer = setTimeout(() => {
+      if (document.activeElement === els.omnibox) send({ cmd: 'suggest', q: els.omnibox.value });
+    }, 55);
+  }
+  els.omnibox.addEventListener('compositionend', scheduleSuggestions);
+  els.omnibox.addEventListener('input', (e) => {
+    editingOmnibox = true;
+    if (suggestions.length) {
+      suggestions = [];
+      suggestIndex = -1;
+      renderSuggestions();
+    }
+    els.omnibox.setCustomValidity('');
+    if (!e.isComposing) scheduleSuggestions();
+    else clearTimeout(suggestTimer);
+  });
+  els.omnibox.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'ArrowDown' && suggestions.length) {
+      e.preventDefault();
+      suggestIndex = Math.min(suggestions.length - 1, suggestIndex + 1);
+      renderSuggestions();
+      return;
+    }
+    if (e.key === 'ArrowUp' && suggestions.length) {
+      e.preventDefault();
+      suggestIndex = Math.max(0, suggestIndex - 1);
+      renderSuggestions();
+      return;
+    }
+    if (e.key === 'Enter') {
+      if (!els.omnibox.value.trim()) return;
+      e.preventDefault();
+      const picked = suggestIndex >= 0 ? suggestions[suggestIndex] : null;
+      const value = picked ? picked.url : els.omnibox.value;
+      submitOmnibox(value);
+    } else if (e.key === 'Escape') {
+      suggestions = [];
+      renderSuggestions();
+      send({ cmd: 'suggest', q: '' });
+      els.omnibox.value = displayUrl(state.url);
+      els.omnibox.blur();
+    }
+  });
+  // Select-all only when the user clicks the bar (Chrome). A focus event fired by
+  // the suggestion popup must not highlight the text, or the next key deletes it.
+  els.omnibox.addEventListener('pointerdown', () => {
+    if (document.activeElement !== els.omnibox) els.omnibox.dataset.select = '1';
+  });
+  els.omnibox.addEventListener('focus', () => {
+    beginAddressEdit();
+    if (els.omnibox.dataset.select !== '1') return;
+    els.omnibox.dataset.select = '';
+    requestAnimationFrame(() => {
+      if (isNewTab(state.url) && !els.omnibox.value) els.omnibox.setSelectionRange(0, 0);
+      else els.omnibox.select();
+    });
+  });
+  els.omnibox.addEventListener('copy', (event) => {
+    const full = fullAddress(state.url);
+    const {value, selectionStart, selectionEnd} = els.omnibox;
+    if (!full || !event.clipboardData ||
+        (value !== full && value !== displayUrl(state.url)) ||
+        selectionStart !== 0 || selectionEnd !== value.length) return;
+    event.clipboardData.setData('text/plain', full);
+    event.preventDefault();
+  });
+
+  els.omnibox.addEventListener('blur', () => {
+    clearTimeout(suggestTimer);
+    editingOmnibox = false;
+    els.omnibox.value = displayUrl(state.url);
+    els.omnibox.setCustomValidity('');
+    if (suggestions.length) {
+      suggestions = [];
+      suggestIndex = -1;
+      renderSuggestions();
+      send({ cmd: 'suggest', q: '' });
+    }
+  });
+
+  send({ cmd: 'ready' });
+</script>
+</body>
+</html>

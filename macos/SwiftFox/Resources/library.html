@@ -1,0 +1,58 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>{title}</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #fff; color: #202124; font-family: "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 28px 32px 64px; }
+  .head { display: flex; align-items: center; gap: 20px; margin-bottom: 18px; }
+  h1 { font-size: 22px; font-weight: 500; white-space: nowrap; }
+  .search {
+    flex: 1; height: 40px; border: 0; border-radius: 20px; background: #f1f3f4;
+    padding: 0 16px 0 42px; font: 14px "Segoe UI", system-ui, sans-serif; outline: none;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235f6368' stroke-width='2'><circle cx='11' cy='11' r='6'/><path d='m16 16 4 4' stroke-linecap='round'/></svg>");
+    background-repeat: no-repeat; background-position: 14px 50%; background-size: 18px;
+  }
+  .search:focus { background-color: #fff; box-shadow: 0 1px 6px rgba(32,33,36,.28); }
+  h2 { font-size: 13px; font-weight: 500; color: #3c4043; margin: 18px 0 6px; }
+  .row { display: flex; align-items: flex-start; gap: 16px; padding: 10px 4px; border-bottom: 1px solid #f1f3f4; }
+  .row .remove {
+    margin-left: auto; flex-shrink: 0; align-self: center; padding: 6px 12px;
+    border: 1px solid #dadce0; border-radius: 6px; background: white; color: #3c4043;
+    cursor: pointer;
+  }
+  .row .remove:hover { background: #f1f3f4; }
+  .row .when { width: 48px; flex-shrink: 0; color: #5f6368; font-size: 12px; padding-top: 2px; }
+  .row a { color: #1a73e8; text-decoration: none; font-size: 14px; }
+  .row a:hover { text-decoration: underline; }
+  .row b { font-weight: 500; font-size: 14px; }
+  .u { color: #5f6368; font-size: 12px; margin-top: 2px; word-break: break-all; }
+  .dots { margin-left: auto; color: #80868b; letter-spacing: 1px; padding-top: 2px; }
+  #empty { color: #5f6368; padding: 12px 0 4px; }
+</style></head><body>
+<div class="wrap">
+  <div class="head">
+    <h1>{title}</h1>
+    <input id="q" class="search" placeholder="{ph}" autofocus>
+  </div>
+  <div id="list">{rows}</div>
+  <p id="empty">{empty}</p>
+  {footer}
+</div>
+<script>
+  var q = document.getElementById('q');
+  var empty = document.getElementById('empty');
+  function apply() {
+    var n = q.value.trim().toLowerCase();
+    var shown = 0;
+    document.querySelectorAll('.row').forEach(function (r) {
+      var ok = !n || (r.getAttribute('data-q') || '').indexOf(n) !== -1;
+      r.style.display = ok ? '' : 'none';
+      if (ok) shown++;
+    });
+    if (empty) empty.hidden = shown !== 0;
+  }
+  q.addEventListener('input', apply);
+  apply();
+
+</script>
+</body></html>
