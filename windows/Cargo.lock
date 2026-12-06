@@ -2324,7 +2324,7 @@ dependencies = [
 
 [[package]]
 name = "swiftfox"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "chrono",
  "dirs",
@@ -2343,7 +2343,7 @@ dependencies = [
 
 [[package]]
 name = "swiftfox-core"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "serde",
  "url",
@@ -2353,7 +2353,7 @@ dependencies = [
 
 [[package]]
 name = "swiftfox-storage"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "chrono",
  "dirs",

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.3
+
+- macOS: SwiftFox downloads and installs signed updates from the in-app update prompt.
+
 ## 1.4.2
 
 ### Fixed

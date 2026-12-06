@@ -29,7 +29,7 @@ already ships, so the browser itself stays small and the engine gets security up
 | `InternalPages.swift` | `swiftfox://` pages (history, bookmarks, about) and the toolbar resource handler |
 | `HistoryManager.swift`, `BookmarkManager.swift` | Local JSON storage in `~/Library/Application Support/SwiftFox` |
 | `AddressSuggestions.swift` | Omnibox ranking, off the main thread |
-| `AppUpdates.swift` | Optional update check against GitHub Releases |
+| `AppUpdates.swift` | Sparkle downloads and installs signed updates from GitHub Releases |
 | `Resources/chrome.html` | The whole toolbar UI (HTML/CSS/JS, no framework) |
 
 Built with plain `swiftc` (`macos/scripts/build.sh`), no Xcode project, no dependencies.

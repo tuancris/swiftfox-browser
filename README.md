@@ -72,7 +72,8 @@ See **[docs/MEMORY.md](docs/MEMORY.md)** for the full breakdown and how to measu
   saved session, and the SwiftFox password vault is disabled.
 - **Local browser data**: SwiftFox stores browsing history, bookmarks, and saved passwords on your device.
   SwiftFox has no account service, sync, or telemetry.
-- **Update check**: one request to GitHub Releases at most once a day. Nothing runs in the background.
+- **macOS updates**: use **SwiftFox → Check for Updates…** to download and install signed updates
+  in the app. SwiftFox also checks automatically while open.
 
 ## Download
 
@@ -90,6 +91,9 @@ Get the latest build from **[Releases](https://github.com/tuancris/swiftfox-brow
 > If macOS says the app is damaged, run `xattr -dr com.apple.quarantine /Applications/SwiftFox.app`.
 > **Windows:** if SmartScreen appears, click **More info** → **Run anyway**.
 > Windows needs the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), which is preinstalled on Windows 11.
+
+If you are upgrading from SwiftFox 1.4.2 or earlier on macOS, install the new DMG over
+SwiftFox in Applications once. Future updates can be installed from the update prompt.
 
 ## Keyboard shortcuts
 

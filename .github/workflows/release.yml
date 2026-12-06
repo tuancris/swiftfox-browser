@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -19,11 +19,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: ./macos/scripts/build.sh
+      - name: Sign the macOS update feed
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          SWIFTFOX_UPDATE_KEY: ${{ secrets.SWIFTFOX_UPDATE_KEY }}
+        shell: bash
+        run: |
+          test -n "$SWIFTFOX_UPDATE_KEY"
+          version="$(plutil -extract CFBundleShortVersionString raw macos/Info.plist)"
+          test "$GITHUB_REF_NAME" = "v$version"
+          publish_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/"
+          sparkle="$(./macos/scripts/prepare-sparkle.sh)"
+          printf '%s' "$SWIFTFOX_UPDATE_KEY" | "$sparkle/bin/generate_appcast" \
+            --ed-key-file - --maximum-deltas 0 --download-url-prefix "$publish_url" dist
+          test -s dist/appcast.xml
       - uses: actions/upload-artifact@v4
         with:
           name: macos
           if-no-files-found: error
-          path: dist/*.dmg
+          path: |
+            dist/*.dmg
+            dist/appcast.xml
 
   windows:
     runs-on: windows-latest
@@ -47,6 +63,8 @@ jobs:
   publish:
     if: startsWith(github.ref, 'refs/tags/')
     needs: [macos, windows]
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -55,11 +73,15 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
-          draft: false
-          make_latest: true
+          draft: true
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
             dist/*.dmg
+            dist/appcast.xml
             dist/*.exe
             dist/*.zip
+      - name: Publish the release with all assets attached
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest

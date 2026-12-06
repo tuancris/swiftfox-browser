@@ -24,14 +24,19 @@ cleanup() {
 trap cleanup EXIT
 mkdir -p "$BUILD/module-cache" "$DIST"
 
+SPARKLE="$("$MACOS/scripts/prepare-sparkle.sh")"
 APP="$STAGE/image/SwiftFox.app"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+FRAMEWORKS="$APP/Contents/Frameworks"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$FRAMEWORKS"
+ditto "$SPARKLE/Sparkle.framework" "$FRAMEWORKS/Sparkle.framework"
+cp "$SPARKLE/LICENSE" "$APP/Contents/Resources/Sparkle-LICENSE.txt"
 
 binaries=()
 for arch in $ARCHS; do
     printf '==> Compiling SwiftFox %s for %s\n' "$VERSION" "$arch"
     xcrun swiftc -O -whole-module-optimization -target "$arch-apple-macos14.0" \
         -module-cache-path "$BUILD/module-cache" -framework AppKit -framework WebKit \
+        -F "$FRAMEWORKS" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
         "$SOURCE"/*.swift -o "$BUILD/SwiftFox-$arch"
     binaries+=("$BUILD/SwiftFox-$arch")
 done
@@ -44,7 +49,7 @@ plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
 # Ad-hoc signature: required on Apple Silicon. Not notarized (see README).
 codesign --force --sign - --timestamp=none "$APP"
-codesign --verify --strict "$APP"
+codesign --verify --deep --strict "$APP"
 
 # Disk image with a pre-built Finder layout (background + arrow to Applications).
 IMAGE="$STAGE/image"
@@ -60,7 +65,7 @@ hdiutil create -quiet -srcfolder "$IMAGE" -fs 'HFS+' -volname SwiftFox \
 mkdir "$MOUNT"
 hdiutil attach -quiet -readonly -nobrowse -mountpoint "$MOUNT" "$STAGE/SwiftFox.dmg"
 mounted=true
-codesign --verify --strict "$MOUNT/SwiftFox.app"
+codesign --verify --deep --strict "$MOUNT/SwiftFox.app"
 hdiutil detach -quiet "$MOUNT"
 mounted=false
 mv -f "$STAGE/SwiftFox.dmg" "$DMG"

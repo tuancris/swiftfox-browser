@@ -61,7 +61,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // Quitting with only incognito windows (or none) keeps the session saved when the
         // last regular window closed.
         if browsers.contains(where: { !$0.incognito }) { saveSession() }
-        updates.stop()
         idleTimer?.invalidate()
         memoryPressure?.cancel()
         HistoryManager.flushIfOpened()

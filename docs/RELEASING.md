@@ -13,8 +13,11 @@ Releases are built by GitHub Actions. Nothing built is committed to git.
    git push && git push --tags
    ```
 4. The **Release** workflow builds the universal `.dmg`, the Windows installer and the portable `.zip`,
-   and publishes them as a GitHub Release (10–20 minutes; macOS runners can queue).
+   and publishes them with the signed macOS update feed as a GitHub Release.
 
-The app's update check reads the latest release's tag (`v1.4.1` → `1.4.1`), so tags must match the version.
+macOS fetches `appcast.xml` from the latest GitHub Release. The workflow signs the DMG and feed
+with Sparkle using the `SWIFTFOX_UPDATE_KEY` Actions secret. Its public key is pinned in
+`macos/Info.plist`. Keep a backup of the matching private key outside the repository. Both
+`CFBundleVersion` and the version in the release tag must increase for each new release.
 
 If a release is broken: delete the release and the tag on GitHub, fix, and tag again.
