@@ -15,6 +15,12 @@ The figures are rounded physical footprint readings from macOS `top`, cross-chec
 
 An active page stays loaded. A separate 1.4.4 test played the Blender Foundation’s Big Buck Bunny on YouTube at Auto quality. In one sample, SwiftFox used about 22 MB, the page process about 485 MB, and the app plus attributed WebKit processes about 610 MB. Video quality, playback time, and site state can change those figures.
 
+## macOS 1.4.5 test
+
+On the same Mac, a local test loaded three pages, including the 128 MiB fixture, then selected a blank New Tab. In the 1.4.4 run, all three background pages were still loaded after about 110 seconds. The SwiftFox and WebKit subtotal was about 229 MB. In a 1.4.5 run, the oldest page entered sleep at about 63 seconds. The subtotal was about 85 MB after its WebKit process exited, with about 17 MB in the app process.
+
+Another 1.4.5 run still had the page loaded at the 110-second sample. These are individual measurements. macOS can defer background scans, and WebKit determines when an unloaded page's process exits.
+
 ## When tabs sleep
 
 - Starting in 1.4.5, older background pages are eligible after one minute. The two most recently used background pages wait three minutes in normal mode or two minutes in Low Power Mode or Energy Saver. Periodic scans can add up to about 30 seconds under typical conditions.
