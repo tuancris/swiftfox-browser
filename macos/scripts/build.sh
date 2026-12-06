@@ -15,7 +15,13 @@ SUFFIX=$([[ "$ARCHS" == *" "* ]] && echo universal || echo "$ARCHS")
 DMG="$DIST/SwiftFox-$VERSION-macos-$SUFFIX.dmg"
 
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/swiftfox-build.XXXXXX")"
-trap 'rm -rf "$STAGE"' EXIT
+MOUNT="$STAGE/mounted"
+mounted=false
+cleanup() {
+    if $mounted; then hdiutil detach -quiet "$MOUNT" || return; fi
+    rm -rf "$STAGE"
+}
+trap cleanup EXIT
 mkdir -p "$BUILD/module-cache" "$DIST"
 
 APP="$STAGE/image/SwiftFox.app"
@@ -47,10 +53,17 @@ cp "$MACOS/scripts/dmg/background.png" "$IMAGE/.background/background.png"
 cp "$MACOS/scripts/dmg/FinderLayout.dsstore" "$IMAGE/.DS_Store"
 ln -s /Applications "$IMAGE/Applications"
 # The Finder layout refers to the volume by this name; keep it in sync with prepare_layout.py.
-hdiutil makehybrid -quiet -hfs -hfs-volume-name SwiftFox -hfs-openfolder "$IMAGE" \
-    -o "$STAGE/raw.dmg" "$IMAGE"
-rm -f "$DMG"
-hdiutil convert -quiet "$STAGE/raw.dmg" -format UDZO -imagekey zlib-level=9 -o "$DMG"
+# Build an HFS+ disk image directly so the bundle stays free of FinderInfo
+# and resource forks that would invalidate strict signature verification.
+hdiutil create -quiet -srcfolder "$IMAGE" -fs 'HFS+' -volname SwiftFox \
+    -format UDZO -imagekey zlib-level=9 "$STAGE/SwiftFox.dmg"
+mkdir "$MOUNT"
+hdiutil attach -quiet -readonly -nobrowse -mountpoint "$MOUNT" "$STAGE/SwiftFox.dmg"
+mounted=true
+codesign --verify --strict "$MOUNT/SwiftFox.app"
+hdiutil detach -quiet "$MOUNT"
+mounted=false
+mv -f "$STAGE/SwiftFox.dmg" "$DMG"
 
 rm -rf "$BUILD/SwiftFox.app"
 mv "$APP" "$BUILD/SwiftFox.app"
