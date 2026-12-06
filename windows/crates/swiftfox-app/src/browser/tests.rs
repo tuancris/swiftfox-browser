@@ -254,14 +254,15 @@ fn private_toolbar_navigation_resize_and_background_suspend() {
                         unsafe { settings.IsWebMessageEnabled(&mut enabled).unwrap() };
                         assert!(!enabled.as_bool());
                         page.load_url(&page_a).unwrap();
-                        browser.tabs.get_mut(&id).unwrap().webview = Some(page);
-                        browser.note_url(id, page_a.clone());
+                        let surface = browser.tabs.get_mut(&id).unwrap();
+                        surface.webview = Some(page);
+                        surface.tab.is_loading = true;
                         browser.show_selected_tab();
                         *step = Step::FirstPage;
                     }
                     Step::FirstPage if tab.tab.url == page_a => {
                         tab.webview.as_ref().unwrap().load_url(&page_b).unwrap();
-
+                        browser.tabs.get_mut(&id).unwrap().tab.is_loading = true;
                         *step = Step::SecondPage;
                     }
                     Step::SecondPage
