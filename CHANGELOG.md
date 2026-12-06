@@ -12,6 +12,10 @@
 - Older background tabs can sleep after one minute once at least three background pages are open.
 - The Windows toolbar reuses its bookmark list across updates until bookmarks change.
 
+### Fixed
+
+- macOS history updates the page title when WebKit reports it after navigation finishes.
+
 ## 1.4.4
 
 ### Added

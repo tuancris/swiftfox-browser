@@ -77,6 +77,7 @@ final class TabModel {
     var hasUserEdits = false
     var openerID: String?
     var skipRestoreHistory = false
+    var pendingHistoryTitleURL: URL?
     var observations: [NSKeyValueObservation] = []
 
     init(url: URL) {

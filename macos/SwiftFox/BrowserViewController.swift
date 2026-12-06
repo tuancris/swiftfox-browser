@@ -227,6 +227,10 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
             page.observe(\.title, options: [.new]) { [weak self, weak tab] page, _ in
                 guard let self, let tab else { return }
                 tab.title = page.title ?? ""
+                if let url = tab.pendingHistoryTitleURL, page.url == url, !tab.title.isEmpty {
+                    HistoryManager.shared.updateTitle(tab.title, for: url)
+                    tab.pendingHistoryTitleURL = nil
+                }
                 self.pushState()
             },
             page.observe(\.isLoading, options: [.new]) { [weak self, weak tab] page, _ in
@@ -931,6 +935,7 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
         guard let tab = tabs.first(where: { $0.webView === webView }) else { return }
         tab.stopped = false
         tab.iconDocument = UUID()
+        tab.pendingHistoryTitleURL = nil
         pushState()
     }
 
@@ -945,6 +950,7 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
         if isWebURL(url) {
             if !incognito && !tab.skipRestoreHistory {
                 HistoryManager.shared.add(title: tab.displayTitle, urlString: url.absoluteString)
+                if tab.title.isEmpty { tab.pendingHistoryTitleURL = url }
             }
             if tab.iconPage != url {
                 tab.iconPage = url

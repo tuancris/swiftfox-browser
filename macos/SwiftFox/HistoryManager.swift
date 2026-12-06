@@ -108,6 +108,16 @@ public class HistoryManager {
         return items
     }
 
+    func updateTitle(_ title: String, for url: URL) {
+        guard !title.isEmpty, let index = items.firstIndex(where: { $0.urlString == url.absoluteString }),
+              items[index].title != title else { return }
+        let entry = items[index]
+        items[index] = HistoryItem(id: entry.id, title: title, urlString: entry.urlString,
+                                   timestamp: entry.timestamp, visitCount: entry.visitCount)
+        revision &+= 1
+        save()
+    }
+
     func clearAll() throws {
         pendingSave?.cancel()
         pendingSave = nil
