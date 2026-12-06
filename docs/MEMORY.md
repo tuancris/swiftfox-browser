@@ -13,7 +13,7 @@ Apple M4, 16 GB, macOS 15.8.3. Each build opened the same local test page, which
 
 The figures are rounded physical footprint readings from macOS `top`, cross-checked against the Memory tab in Activity Monitor while the page was loaded. The subtotal covers the SwiftFox app and its attributed WebKit processes. AppKit services such as the window theme service are outside this subtotal. The test page process itself was about 139 MB in Activity Monitor before it exited.
 
-An active page stays loaded. Video pages can be much larger because they also hold scripts, images, video buffers, and graphical resources. The local fixture measures background-tab sleep and its result does not predict how much RAM a particular site will need in the foreground.
+An active page stays loaded. A separate 1.4.4 test played the Blender Foundation’s Big Buck Bunny on YouTube at Auto quality. In one sample, SwiftFox used about 22 MB, the page process about 485 MB, and the app plus attributed WebKit processes about 610 MB. Video quality, playback time, and site state can change those figures.
 
 ## When tabs sleep
 

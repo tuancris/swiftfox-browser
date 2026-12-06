@@ -36,7 +36,7 @@ Upgrade from an earlier macOS version by replacing the app in Applications once.
 - **Keep important tabs awake.** Audio, calls, downloads, and unsaved form input can keep a tab running. You can also right-click a tab and choose **Keep tab awake**.
 - **Use the system's web engine.** macOS uses Swift and WebKit for the browser and its toolbar. Windows uses a Rust/Win32 toolbar and starts WebView2 when a page needs it.
 
-Activity Monitor reports SwiftFox and WebKit processes separately. A video site can use much more memory than the browser UI. [See the macOS measurements and how to repeat them.](docs/MEMORY.md)
+In one macOS test, the app and WebKit processes went from about **204 MB to 66 MB** after a background page was unloaded. Active video pages can use much more memory. [See the test setup and how to measure your own workload.](docs/MEMORY.md)
 
 ## Everyday browsing
 

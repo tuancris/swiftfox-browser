@@ -307,7 +307,7 @@ fn private_toolbar_navigation_resize_and_background_suspend() {
                     }
                     Step::Bookmarks if tab.tab.url == BOOKMARKS_PAGE => {
                         tab.webview.as_ref().unwrap().evaluate_script_with_callback(
-                            "document.querySelector('button[data-url]').textContent === 'Delete' && typeof window.ipc.postMessage === 'function'",
+                            "document.querySelector('button[data-url]').textContent === 'Delete' && typeof window.chrome?.webview?.postMessage === 'function'",
                             move |result| rendered.store(result == "true", Ordering::Relaxed),
                         ).unwrap();
                         *step = Step::BookmarkButton;

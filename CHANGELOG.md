@@ -14,6 +14,7 @@
 - macOS: Create the Downloads folder if it is missing.
 - Windows: Wire up the advertised print and zoom shortcuts.
 - Windows: Explain when Developer Tools needs a page or is unavailable.
+- Windows: Disable the native message bridge on incognito websites.
 
 ## 1.4.3
 

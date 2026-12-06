@@ -1002,15 +1002,18 @@ impl Browser {
         crate::frame::install_page_background(host);
         let core = unsafe { webview.controller().CoreWebView2()? };
         let settings = unsafe { core.Settings()? };
+        let needs_messages = kind.is_some() || !self.incognito;
         unsafe {
-            settings.SetIsWebMessageEnabled(true)?;
+            settings.SetIsWebMessageEnabled(needs_messages)?;
             settings.SetAreDevToolsEnabled(kind != Some(AppPage::Passwords))?;
         }
         disable_builtin_autofill(&settings);
         attach_shortcuts(&webview, self.proxy.clone());
         attach_favicon(&webview, tab_id, self.proxy.clone());
         attach_navigation(&webview, tab_id, self.proxy.clone());
-        attach_messages(&core, tab_id, kind, self.proxy.clone());
+        if needs_messages {
+            attach_messages(&core, tab_id, kind, self.proxy.clone());
+        }
         track_downloads(&webview, active_downloads);
         Ok(webview)
     }
