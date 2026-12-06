@@ -3,7 +3,7 @@
 //! * The vault is encrypted with DPAPI (bound to the signed-in Windows user) and
 //!   stored in `%LOCALAPPDATA%\SwiftFox\passwords.vault`. Nothing is uploaded.
 //! * Showing or copying a password on `swiftfox://passwords` asks Windows to
-//!   confirm it is you with Windows Hello.
+//!   confirm it is you with Windows Hello or your Windows account password.
 
 use crate::browser::UserEvent;
 use swiftfox_storage::passwords::VaultFile;
@@ -239,6 +239,147 @@ pub fn start_windows_hello(owner: HWND, proxy: EventLoopProxy<UserEvent>) -> boo
         ))
     })();
     started.is_ok()
+}
+
+/// Older Windows versions and accounts without Hello can reauthenticate with
+/// the current Windows account password. A different valid account is rejected.
+pub fn verify_account(owner: HWND) -> bool {
+    use windows::core::PWSTR;
+    use windows::Win32::Security::Credentials::{
+        CredUIPromptForWindowsCredentialsW, CredUnPackAuthenticationBufferW,
+        CREDUIWIN_ENUMERATE_CURRENT_USER, CREDUI_INFOW, CRED_PACK_PROTECTED_CREDENTIALS,
+    };
+    use windows::Win32::System::Com::CoTaskMemFree;
+
+    let info = CREDUI_INFOW {
+        cbSize: std::mem::size_of::<CREDUI_INFOW>() as u32,
+        hwndParent: owner,
+        pszMessageText: w!(
+            "Confirm your Windows account password to access a SwiftFox saved password."
+        ),
+        pszCaptionText: w!("SwiftFox"),
+        ..Default::default()
+    };
+    let mut package = 0;
+    let mut buffer = std::ptr::null_mut();
+    let mut buffer_size = 0;
+    let mut username = [0u16; 513];
+    let mut domain = [0u16; 338];
+    let mut password = [0u16; 513];
+    let mut user_len = username.len() as u32;
+    let mut domain_len = domain.len() as u32;
+    let mut password_len = password.len() as u32;
+
+    unsafe {
+        let response = CredUIPromptForWindowsCredentialsW(
+            Some(&info),
+            0,
+            &mut package,
+            None,
+            0,
+            &mut buffer,
+            &mut buffer_size,
+            None,
+            CREDUIWIN_ENUMERATE_CURRENT_USER,
+        );
+        if buffer.is_null() {
+            return false;
+        }
+        let unpacked = response == 0
+            && CredUnPackAuthenticationBufferW(
+                CRED_PACK_PROTECTED_CREDENTIALS,
+                buffer,
+                buffer_size,
+                PWSTR(username.as_mut_ptr()),
+                &mut user_len,
+                PWSTR(domain.as_mut_ptr()),
+                Some(&mut domain_len),
+                PWSTR(password.as_mut_ptr()),
+                &mut password_len,
+            )
+            .is_ok();
+        for index in 0..buffer_size as usize {
+            buffer.cast::<u8>().add(index).write_volatile(0);
+        }
+        CoTaskMemFree(Some(buffer));
+
+        let verified = unpacked
+            && verify_current_user(
+                PCWSTR(username.as_ptr()),
+                if domain[0] == 0 {
+                    PCWSTR::null()
+                } else {
+                    PCWSTR(domain.as_ptr())
+                },
+                PCWSTR(password.as_ptr()),
+            );
+        for character in &mut password {
+            std::ptr::write_volatile(character, 0);
+        }
+        verified
+    }
+}
+
+fn verify_current_user(username: PCWSTR, domain: PCWSTR, password: PCWSTR) -> bool {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::Security::{
+        EqualSid, GetTokenInformation, LogonUserW, TokenUser, LOGON32_LOGON_INTERACTIVE,
+        LOGON32_PROVIDER_DEFAULT, TOKEN_QUERY, TOKEN_USER,
+    };
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    fn token_user(token: HANDLE) -> Option<Vec<usize>> {
+        let mut size = 0;
+        unsafe {
+            let _ = GetTokenInformation(token, TokenUser, None, 0, &mut size);
+            if size < std::mem::size_of::<TOKEN_USER>() as u32 {
+                return None;
+            }
+            let mut data = vec![0usize; (size as usize).div_ceil(std::mem::size_of::<usize>())];
+            GetTokenInformation(
+                token,
+                TokenUser,
+                Some(data.as_mut_ptr().cast()),
+                size,
+                &mut size,
+            )
+            .ok()?;
+            Some(data)
+        }
+    }
+
+    unsafe {
+        let mut current = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut current).is_err() {
+            return false;
+        }
+        let mut entered = HANDLE::default();
+        let verified = if LogonUserW(
+            username,
+            domain,
+            password,
+            LOGON32_LOGON_INTERACTIVE,
+            LOGON32_PROVIDER_DEFAULT,
+            &mut entered,
+        )
+        .is_ok()
+        {
+            let verified =
+                token_user(current)
+                    .zip(token_user(entered))
+                    .is_some_and(|(current, entered)| {
+                        let current = &*current.as_ptr().cast::<TOKEN_USER>();
+                        let entered = &*entered.as_ptr().cast::<TOKEN_USER>();
+                        EqualSid(current.User.Sid, entered.User.Sid).is_ok()
+                    });
+            let _ = CloseHandle(entered);
+            verified
+        } else {
+            false
+        };
+        let _ = CloseHandle(current);
+        verified
+    }
 }
 
 /// Put a password on the clipboard, flagged so Windows clipboard history and

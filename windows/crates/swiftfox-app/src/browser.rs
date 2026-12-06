@@ -1756,14 +1756,15 @@ impl Browser {
         if self.pending_reveal.is_none() {
             return;
         }
-        if result == Verification::Verified {
+        let verified = match result {
+            Verification::Verified => true,
+            Verification::Failed => false,
+            Verification::Unavailable => passwords::verify_account(frame::hwnd(self.window())),
+        };
+        if verified {
             self.complete_reveal();
         } else {
             self.pending_reveal = None;
-            if result == Verification::Unavailable {
-                self.toolbar
-                    .alert("Set up Windows Hello to show or copy saved passwords.");
-            }
         }
     }
 

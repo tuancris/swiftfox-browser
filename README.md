@@ -61,7 +61,8 @@ See **[docs/MEMORY.md](docs/MEMORY.md)** for the full breakdown and how to measu
 - **Saved passwords**: SwiftFox asks before saving. Open **Passwords** from the browser menu to
   show, copy, or delete a credential. Autofill requires choosing an account for the matching site.
   The local vault uses AES-GCM with a Keychain key on macOS and Windows DPAPI on Windows.
-  Showing or copying a password requires macOS device authentication or Windows Hello.
+  Showing or copying a password requires macOS device authentication, Windows Hello, or the
+  password for the current Windows account.
 - **Find, uploads, and downloads**: search the current page, choose files to upload, and open
   **Downloads** to see progress and history.
 - **Camera and microphone**: websites request access through the browser and operating system.
