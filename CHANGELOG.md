@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.6
+
+- macOS: Full-screen tabs use the left edge while the window controls are hidden and make room when the controls reappear.
+
 ## 1.4.5
 
 ### Added

@@ -25,6 +25,8 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
     private var active: TabModel?
     private var closedPrivateTabs: [ClosedTab] = []
     private var ready = false
+    private var titlebarLayoutObservation: NSKeyValueObservation?
+    private var tabStripUsesLeftEdge: Bool?
     private var updateScheduled = false
     private var focusPending = false
     private var changedIcons = Set<String>()
@@ -697,6 +699,8 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
             lastTabState = nil
             lastBookmarkRevision = nil
             ready = true
+            tabStripUsesLeftEdge = nil
+            updateTabStripLayout()
             changedIcons.formUnion(tabs.map(\.id))
             pushState()
         case "new_tab": openTab()
@@ -887,6 +891,40 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
         cancelSuggestions()
         toolbar.evaluateJavaScript("window.__sf?.setSuggestions([], '')")
         for tab in tabs where tab.url == InternalPage.history.url { tab.webView?.reload() }
+    }
+
+    func observeFullScreenTitlebar(in window: NSWindow) {
+        titlebarLayoutObservation = window.observe(\.contentLayoutRect) { [weak self] _, _ in
+            self?.updateTabStripLayout()
+        }
+        updateTabStripLayout()
+    }
+
+    func stopObservingFullScreenTitlebar() {
+        titlebarLayoutObservation = nil
+        updateTabStripLayout()
+    }
+
+    private func updateTabStripLayout() {
+        guard ready, let window = view.window else { return }
+        let usesLeftEdge = window.styleMask.contains(.fullScreen) && !windowControlsOverlapTabs(in: window)
+        guard tabStripUsesLeftEdge != usesLeftEdge else { return }
+        tabStripUsesLeftEdge = usesLeftEdge
+        toolbar.evaluateJavaScript("window.__sf?.setTabStripUsesLeftEdge(\(usesLeftEdge))")
+    }
+
+    private func windowControlsOverlapTabs(in window: NSWindow) -> Bool {
+        // AppKit moves the standard buttons into a separate title bar window in full screen.
+        // They can still report that they are visible while that window is above the screen.
+        guard let button = window.standardWindowButton(.closeButton),
+              let titlebarWindow = button.window,
+              !button.isHiddenOrHasHiddenAncestor else { return false }
+        let bounds = view.bounds
+        let strip = NSRect(x: bounds.minX, y: bounds.maxY - Self.tabStripHeight,
+                           width: bounds.width, height: Self.tabStripHeight)
+        let stripOnScreen = window.convertToScreen(view.convert(strip, to: nil))
+        let buttonOnScreen = titlebarWindow.convertToScreen(button.convert(button.bounds, to: nil))
+        return buttonOnScreen.intersection(titlebarWindow.frame).intersects(stripOnScreen)
     }
 
     func windowResized() {

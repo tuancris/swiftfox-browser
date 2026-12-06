@@ -38,6 +38,7 @@
     height: var(--tab-strip-height); background: var(--bg-tabstrip);
     display: flex; align-items: flex-end; padding: 0 0 0 82px; flex-shrink: 0;
   }
+  .tab-strip-at-left-edge #tabstrip { padding-left: 4px; }
   #tabs {
     display: flex; align-items: flex-end; flex: 0 1 auto; min-width: 0;
     max-width: calc(100% - 32px);
@@ -820,6 +821,10 @@
   }
 
   window.__sf = {
+    setTabStripUsesLeftEdge(usesLeftEdge) {
+      document.body.classList.toggle('tab-strip-at-left-edge', usesLeftEdge);
+      updateDragRegion();
+    },
     update(next) {
       const prevId = state.activeId;
       const prevURL = state.url;
@@ -897,16 +902,15 @@
   });
   document.getElementById('new-tab').addEventListener('click', () => send({ cmd: 'new_tab' }));
   const newTabButton = document.getElementById('new-tab');
-  new ResizeObserver(() => {
+  const tabStrip = document.getElementById('tabstrip');
+  function updateDragRegion() {
     send({ cmd: 'drag_region',
            left: newTabButton.getBoundingClientRect().right,
-           right: document.getElementById('tabstrip').getBoundingClientRect().right });
-  }).observe(document.getElementById('tabs'));
-  new ResizeObserver(() => {
-    send({ cmd: 'drag_region',
-           left: newTabButton.getBoundingClientRect().right,
-           right: document.getElementById('tabstrip').getBoundingClientRect().right });
-  }).observe(document.getElementById('tabstrip'));
+           right: tabStrip.getBoundingClientRect().right });
+  }
+  const tabStripObserver = new ResizeObserver(updateDragRegion);
+  tabStripObserver.observe(els.tabs);
+  tabStripObserver.observe(tabStrip);
   els.back.addEventListener('click', () => send({ cmd: 'back' }));
   els.forward.addEventListener('click', () => send({ cmd: 'forward' }));
   els.reload.addEventListener('click', () => send({ cmd: 'reload' }));

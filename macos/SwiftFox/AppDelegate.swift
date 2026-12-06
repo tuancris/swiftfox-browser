@@ -153,8 +153,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let window = notification.object as? NSWindow { alignWindowControls(window) }
     }
 
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow else { return }
+        (window.contentViewController as? BrowserViewController)?.observeFullScreenTitlebar(in: window)
+    }
+
     func windowDidExitFullScreen(_ notification: Notification) {
-        if let window = notification.object as? NSWindow { alignWindowControls(window) }
+        guard let window = notification.object as? NSWindow else { return }
+        alignWindowControls(window)
+        (window.contentViewController as? BrowserViewController)?.stopObservingFullScreenTitlebar()
     }
 
     private func alignWindowControls(_ window: NSWindow) {
@@ -205,6 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let window = event.window, window.attachedSheet == nil,
               let browser = window.contentViewController as? BrowserViewController else { return false }
         if event.type == .leftMouseDown {
+            guard !window.styleMask.contains(.fullScreen) else { return false }
             let point = browser.view.convert(event.locationInWindow, from: nil)
             let top = browser.view.bounds.maxY - point.y
             guard (0..<BrowserViewController.tabStripHeight).contains(top), browser.dragRegion?.contains(point.x) == true else { return false }
