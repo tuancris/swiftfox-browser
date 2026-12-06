@@ -117,6 +117,87 @@ pub mod tab {
     }
 }
 
+pub mod origin {
+    /// The origin a saved password belongs to, e.g. `https://accounts.example.com`.
+    /// Only secure pages (https) and local development servers (http://localhost)
+    /// may save or receive passwords.
+    pub fn password_origin(page_url: &str) -> Option<String> {
+        let url = url::Url::parse(page_url).ok()?;
+        let host = url.host()?;
+        let local = match &host {
+            url::Host::Domain(name) => name.eq_ignore_ascii_case("localhost"),
+            url::Host::Ipv4(ip) => ip.is_loopback(),
+            url::Host::Ipv6(ip) => ip.is_loopback(),
+        };
+        match url.scheme() {
+            "https" => {}
+            "http" if local => {}
+            _ => return None,
+        }
+        Some(url.origin().ascii_serialization())
+    }
+
+    /// Host shown to the user for an origin (`https://a.com:8443` -> `a.com:8443`).
+    pub fn display_host(origin: &str) -> String {
+        url::Url::parse(origin)
+            .ok()
+            .and_then(|url| {
+                let host = url.host_str()?.to_owned();
+                Some(match url.port() {
+                    Some(port) => format!("{host}:{port}"),
+                    None => host,
+                })
+            })
+            .unwrap_or_else(|| origin.to_owned())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn secure_and_local_pages_have_an_origin() {
+            assert_eq!(
+                password_origin("https://Accounts.Example.com/login?next=/"),
+                Some("https://accounts.example.com".into())
+            );
+            assert_eq!(
+                password_origin("https://example.com:8443/a"),
+                Some("https://example.com:8443".into())
+            );
+            assert_eq!(
+                password_origin("http://localhost:3000/signin"),
+                Some("http://localhost:3000".into())
+            );
+            assert_eq!(
+                password_origin("http://127.0.0.1/"),
+                Some("http://127.0.0.1".into())
+            );
+        }
+
+        #[test]
+        fn insecure_and_internal_pages_have_none() {
+            for url in [
+                "http://example.com/login",
+                "file:///C:/login.html",
+                "about:blank",
+                "data:text/html,hi",
+                "http://swiftfox-passwords.local/",
+                "javascript:alert(1)",
+                "",
+            ] {
+                assert_eq!(password_origin(url), None, "{url}");
+            }
+        }
+
+        #[test]
+        fn display_host_keeps_ports() {
+            assert_eq!(display_host("https://a.com"), "a.com");
+            assert_eq!(display_host("http://localhost:3000"), "localhost:3000");
+        }
+    }
+}
+
 pub mod constants {
     pub const APP_NAME: &str = "SwiftFox";
     pub const HOME_URL: &str = "https://www.google.com";

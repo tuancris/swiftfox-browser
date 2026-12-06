@@ -48,7 +48,7 @@ func resolveAddress(_ input: String) -> URL? {
 }
 
 enum InternalPage: String, CaseIterable {
-    case history, bookmarks, about
+    case history, bookmarks, downloads, passwords, about
 
     var url: URL { URL(string: "swiftfox://\(rawValue)")! }
 

@@ -153,7 +153,7 @@ impl Drop for Fonts {
     }
 }
 
-fn font(height: i32, weight: i32, face: PCWSTR) -> HFONT {
+pub fn font(height: i32, weight: i32, face: PCWSTR) -> HFONT {
     unsafe {
         CreateFontW(
             height,

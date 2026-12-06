@@ -17,6 +17,11 @@ pub enum Hotkey {
     History,
     Bookmarks,
     Incognito,
+    Find,
+    FindNext,
+    FindPrevious,
+    Downloads,
+    DevTools,
 }
 
 const VK_TAB: u32 = 0x09;
@@ -25,7 +30,9 @@ const VK_NEXT: u32 = 0x22;
 const VK_LEFT: u32 = 0x25;
 const VK_RIGHT: u32 = 0x27;
 const VK_F5: u32 = 0x74;
+const VK_F3: u32 = 0x72;
 const VK_F6: u32 = 0x75;
+const VK_F12: u32 = 0x7B;
 
 /// Map a virtual-key code plus modifier state to a browser shortcut.
 pub fn from_key(vkey: u32, ctrl: bool, shift: bool, alt: bool) -> Option<Hotkey> {
@@ -44,6 +51,9 @@ pub fn from_key(vkey: u32, ctrl: bool, shift: bool, alt: bool) -> Option<Hotkey>
             0x4C => Some(Hotkey::FocusOmnibox),   // L
             0x52 => Some(Hotkey::Reload),         // R
             0x59 | 0x48 => Some(Hotkey::History), // Y, H
+            0x46 => Some(Hotkey::Find),           // F
+            0x47 => Some(Hotkey::FindNext),       // G
+            0x4A => Some(Hotkey::Downloads),      // J
             VK_PRIOR => Some(Hotkey::PrevTab),
             VK_NEXT => Some(Hotkey::NextTab),
             _ => None,
@@ -55,6 +65,8 @@ pub fn from_key(vkey: u32, ctrl: bool, shift: bool, alt: bool) -> Option<Hotkey>
             0x54 => Some(Hotkey::ReopenTab),       // T
             0x42 => Some(Hotkey::ToggleBookmarks), // B
             0x4F => Some(Hotkey::Bookmarks),       // O
+            0x49 => Some(Hotkey::DevTools),        // I
+            0x47 => Some(Hotkey::FindPrevious),    // G
             _ => None,
         };
     }
@@ -70,8 +82,13 @@ pub fn from_key(vkey: u32, ctrl: bool, shift: bool, alt: bool) -> Option<Hotkey>
         return match vkey {
             VK_F5 => Some(Hotkey::Reload),
             VK_F6 => Some(Hotkey::FocusOmnibox),
+            VK_F3 => Some(Hotkey::FindNext),
+            VK_F12 => Some(Hotkey::DevTools),
             _ => None,
         };
+    }
+    if shift && !ctrl && !alt && vkey == VK_F3 {
+        return Some(Hotkey::FindPrevious);
     }
     None
 }
@@ -90,6 +107,17 @@ mod tests {
             from_key(VK_F6, false, false, false),
             Some(Hotkey::FocusOmnibox)
         );
+        assert_eq!(from_key(0x46, true, false, false), Some(Hotkey::Find));
+        assert_eq!(
+            from_key(VK_F3, false, true, false),
+            Some(Hotkey::FindPrevious)
+        );
+        assert_eq!(from_key(0x4A, true, false, false), Some(Hotkey::Downloads));
+        assert_eq!(
+            from_key(VK_F12, false, false, false),
+            Some(Hotkey::DevTools)
+        );
+        assert_eq!(from_key(0x49, true, true, false), Some(Hotkey::DevTools));
     }
 
     #[test]

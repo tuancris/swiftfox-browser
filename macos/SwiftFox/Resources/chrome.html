@@ -145,6 +145,20 @@
     font-size: 18px; cursor: pointer; letter-spacing: 1px;
   }
   #menu-btn:hover { background: var(--hover); }
+  #dl-btn {
+    width: 30px; height: 30px; border: 0; border-radius: 50%; background: transparent; padding: 0;
+    color: #5f6368; cursor: pointer; display: grid; place-items: center; position: relative;
+  }
+  #dl-btn[hidden] { display: none; }
+  #dl-btn:hover { background: var(--hover); }
+  #dl-btn.active { color: #1a73e8; }
+  #dl-btn .ring {
+    position: absolute; inset: 3px; border-radius: 50%;
+    background: conic-gradient(#1a73e8 calc(var(--p, 0) * 1%), #dadce0 0);
+    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+    display: none;
+  }
+  #dl-btn.active .ring { display: block; }
 
   /* Bookmark bar — hidden by default (Chrome-like). Only appears with ⇧⌘B */
   #bookmarks {
@@ -356,6 +370,10 @@
         <svg class="ico-on" width="18" height="18" viewBox="0 0 24 24"><path fill="#f9ab00" d="m12 2.8 2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 16.2 6.7 18.9l1-5.8L3.5 9l5.9-.9L12 2.8z"/></svg>
       </button>
     </div>
+    <button id="dl-btn" type="button" title="Downloads (⌥⌘L)" aria-label="Downloads" hidden>
+      <span class="ring"></span>
+      <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M11 4h2v8.2l3.3-3.3 1.4 1.4L12 16l-5.7-5.7 1.4-1.4 3.3 3.3V4zM5 18h14v2H5z"/></svg>
+    </button>
     <button id="menu-btn" title="Customize and control SwiftFox">⋮</button>
   </div>
 
@@ -404,6 +422,8 @@
       <div class="sep"></div>
       <button class="mi" data-action="history">History <span class="k">⌘Y</span></button>
       <button class="mi" data-action="bookmarks">Bookmarks</button>
+      <button class="mi" data-action="downloads">Downloads <span class="k">⌥⌘L</span></button>
+      <button class="mi" data-action="passwords">Passwords</button>
       <div class="sep"></div>
       <div class="zoom-row">
         <span>Zoom</span>
@@ -414,7 +434,9 @@
         </span>
       </div>
       <div class="sep"></div>
+      <button class="mi" data-action="find">Find in page… <span class="k">⌘F</span></button>
       <button class="mi" data-action="print">Print… <span class="k">⌘P</span></button>
+      <button class="mi" data-action="devtools">Developer tools <span class="k">⌥⌘I</span></button>
       <div class="sep"></div>
       <button class="mi" data-action="clear_history">Clear history… <span class="k">⇧⌘Del</span></button>
       <button class="mi" data-action="toggle_bookmarks">Show bookmarks bar <span class="k">⇧⌘B</span></button>
@@ -818,6 +840,12 @@
       if (tabChanged || next.tabs || next.icons) renderTabs(tabChanged);
       renderToolbar(tabChanged);
       renderBookmarks();
+      if (next.downloads) {
+        const button = document.getElementById('dl-btn');
+        button.hidden = !next.downloads.show;
+        button.classList.toggle('active', next.downloads.progress >= 0);
+        button.style.setProperty('--p', Math.max(0, next.downloads.progress));
+      }
       if (next.focusOmnibox) {
         if (isNewTab(state.url) || !(state.url || '').startsWith('swiftfox://')) focusOmnibox();
       }
@@ -924,6 +952,10 @@
       if (btn.dataset.action === 'clear_history') clearHistory();
       else send({ cmd: 'menu', action: btn.dataset.action });
     });
+  });
+  document.getElementById('dl-btn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    send({ cmd: 'menu', action: 'downloads' });
   });
   document.getElementById('zoom-in').addEventListener('click', (e) => {
     e.stopPropagation();

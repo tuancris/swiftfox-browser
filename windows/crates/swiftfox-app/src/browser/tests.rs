@@ -133,7 +133,7 @@ fn private_toolbar_navigation_resize_and_background_suspend() {
     frame::install(&window);
     let proxy = event_loop.create_proxy();
     let mut browser = Browser::new(&window, proxy.clone(), true).unwrap();
-    browser.open_initial_tab();
+    browser.open_initial_tab(None);
     let first = browser.active.unwrap();
     assert_eq!(browser.tabs[&first].tab.url, START_PAGE);
     assert!(browser.tabs[&first].webview.is_none());
@@ -379,4 +379,41 @@ fn google_home_is_distinct_from_search_results() {
     assert!(!Browser::is_new_tab_page(
         "https://www.google.com.example.test/"
     ));
+}
+
+#[test]
+fn routes_local_password_actions_only_from_the_passwords_view() {
+    let tab = Uuid::new_v4();
+    let action = r#"{"action":"show","id":"test"}"#;
+    assert!(matches!(
+        route_message(tab, Some(AppPage::Passwords), PASSWORDS_WEBVIEW_URL, action),
+        Some(UserEvent::PasswordPageAction { tab: id, .. }) if id == tab
+    ));
+    assert!(route_message(tab, None, PASSWORDS_WEBVIEW_URL, action).is_none());
+    assert!(route_message(
+        tab,
+        Some(AppPage::Passwords),
+        "https://example.com/",
+        action
+    )
+    .is_none());
+}
+
+#[test]
+fn rejects_unbounded_and_insecure_password_submissions() {
+    let tab = Uuid::new_v4();
+    let data = json!({ "type": "pw-save", "username": "test", "password": "dummy" });
+    assert!(matches!(
+        route_message(tab, None, "https://example.com/login", &data.to_string()),
+        Some(UserEvent::PasswordSubmitted { password, .. }) if password == "dummy"
+    ));
+    assert!(route_message(tab, None, "http://example.com/login", &data.to_string()).is_none());
+    let oversized = json!({ "type": "pw-save", "password": "x".repeat(16_385) });
+    assert!(route_message(
+        tab,
+        None,
+        "https://example.com/login",
+        &oversized.to_string()
+    )
+    .is_none());
 }

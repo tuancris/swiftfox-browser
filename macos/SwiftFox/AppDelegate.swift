@@ -28,7 +28,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         self.memoryPressure = memoryPressure
         memoryPressure.activate()
-        openWindow(incognito: CommandLine.arguments.contains("--incognito"))
+        if CommandLine.arguments.contains("--incognito") {
+            openWindow(incognito: true)
+        } else {
+            let session = SessionStore.load()
+            if session.isEmpty { openWindow() }
+            for saved in session { openWindow(restoring: saved) }
+        }
         updates.start()
     }
 
@@ -52,6 +58,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        // Quitting with only incognito windows (or none) keeps the session saved when the
+        // last regular window closed.
+        if browsers.contains(where: { !$0.incognito }) { saveSession() }
         updates.stop()
         idleTimer?.invalidate()
         memoryPressure?.cancel()
@@ -59,8 +68,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
     }
 
+    private var browsers: [BrowserViewController] {
+        windows.compactMap { $0.contentViewController as? BrowserViewController }
+    }
+
+    func saveSession() {
+        SessionStore.save(browsers.compactMap { $0.sessionSnapshot() })
+    }
+
     @discardableResult
-    func openWindow(incognito: Bool = false, initialURL: URL = startURL) -> BrowserViewController {
+    func openWindow(incognito: Bool = false, initialURL: URL = startURL,
+                    restoring: SessionWindow? = nil) -> BrowserViewController {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 860),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -75,7 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.contentMinSize = NSSize(width: 640, height: 480)
         window.delegate = self
-        let browser = BrowserViewController(incognito: incognito, initialURL: initialURL)
+        let browser = BrowserViewController(incognito: incognito, initialURL: initialURL, restoring: restoring)
         window.contentViewController = browser
 
         let screen = NSApp.keyWindow?.screen ?? NSScreen.main
@@ -94,6 +112,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 guard let self else { return }
                 let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
                 self.sleepTabs(self.pressureSleepTrigger ?? (lowPower ? .lowPower : .idle))
+                // Keeps the restore file fresh in case the app is force-quit or the Mac restarts.
+                if self.browsers.contains(where: { !$0.incognito }) { self.saveSession() }
             }
             timer.tolerance = 5
             RunLoop.main.add(timer, forMode: .common)
@@ -107,6 +127,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         if let window = notification.object as? NSWindow {
+            if let browser = window.contentViewController as? BrowserViewController, !browser.incognito {
+                let others = browsers.filter { $0 !== browser && !$0.incognito }
+                if others.isEmpty {
+                    // Closing the last regular window: keep it so the next launch brings it back.
+                    SessionStore.save(browser.sessionSnapshot().map { [$0] } ?? [])
+                } else {
+                    SessionStore.save(others.compactMap { $0.sessionSnapshot() })
+                }
+            }
             windows.removeAll { $0 === window }
             if windows.isEmpty {
                 idleTimer?.invalidate()
@@ -161,6 +190,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         for window in windows {
             (window.contentViewController as? BrowserViewController)?.historyCleared()
         }
+    }
+
+    func passwordsChanged() {
+        for browser in browsers { browser.passwordsChanged() }
     }
 
     private func sleepTabs(_ trigger: TabSleepTrigger) {
@@ -237,6 +270,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         command(file, "Close Tab", "close_tab", "w")
         command(file, "Reopen Closed Tab", "reopen_tab", "t", modifiers: [.command, .shift])
         command(file, "Print…", "print", "p")
+        file.addItem(.separator())
+        command(file, "Find…", "find", "f")
+        command(file, "Find Next", "find_next", "g")
+        command(file, "Find Previous", "find_previous", "g", modifiers: [.command, .shift])
 
         let edit = addMenu("Edit")
         edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
@@ -254,12 +291,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         command(view, "Zoom Out", "zoom_out", "-")
         command(view, "Actual Size", "zoom_reset", "0")
         view.addItem(.separator())
+        command(view, "Developer Tools", "devtools", "i", modifiers: [.command, .option])
+        view.addItem(.separator())
         command(view, "Block Ads & Trackers", "toggle_blocker")
         view.items.last?.state = ContentBlocker.shared.isEnabled ? .on : .off
 
         let history = addMenu("History")
         command(history, "Show History", "history", "y")
         command(history, "Clear History…", "clear_history_prompt")
+        history.addItem(.separator())
+        command(history, "Downloads", "downloads", "l", modifiers: [.command, .option])
+        command(history, "Passwords", "passwords")
 
         let bookmarks = addMenu("Bookmarks")
         command(bookmarks, "Show Bookmarks", "bookmarks", "o", modifiers: [.command, .shift])

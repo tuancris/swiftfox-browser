@@ -1,22 +1,29 @@
+use crate::findbar::FindBar;
 use crate::frame;
 pub use crate::hotkeys::Hotkey;
+use crate::passwords::{self, SaveChoice, Verification};
 use crate::toolbar::gdi::Icon;
 use crate::toolbar::{Command, MenuAction, Model, TabView, Toolbar};
 use chrono::Local;
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use swiftfox_core::constants::HOME_URL;
+use swiftfox_core::origin::{display_host, password_origin};
 use swiftfox_core::search::resolve_input;
 use swiftfox_core::tab::Tab;
+use swiftfox_storage::passwords::SaveOutcome;
+use swiftfox_storage::session::{self, SessionTab, WindowSession};
 use swiftfox_storage::{Store, Suggestion};
 use tao::dpi::{PhysicalPosition, PhysicalSize};
 use tao::event_loop::{ControlFlow, EventLoopProxy};
 use tao::window::Window;
 use uuid::Uuid;
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2;
+use windows::core::Interface;
 use wry::dpi::{Position, Size};
 use wry::WebViewExtWindows;
 use wry::{Rect, WebView, WebViewBuilder};
@@ -26,6 +33,18 @@ const BOOKMARKS_PROTOCOL: &str = "swiftfox-bookmarks";
 const BOOKMARKS_URL: &str = "swiftfox-bookmarks://local/";
 const BOOKMARKS_WEBVIEW_URL: &str = "http://swiftfox-bookmarks.local/";
 const START_PAGE: &str = "swiftfox://newtab";
+const PASSWORDS_PAGE: &str = "swiftfox://passwords";
+const PASSWORDS_PROTOCOL: &str = "swiftfox-passwords";
+const PASSWORDS_URL: &str = "swiftfox-passwords://local/";
+const PASSWORDS_WEBVIEW_URL: &str = "http://swiftfox-passwords.local/";
+const APP_PAGE_CSP: &str = "default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+/// Internal pages served from a private custom protocol so their messages can be trusted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AppPage {
+    Bookmarks,
+    Passwords,
+}
 
 #[derive(Debug, Clone)]
 pub enum UserEvent {
@@ -81,6 +100,36 @@ pub enum UserEvent {
     },
     /// Drop closed webviews after the tab strip has painted.
     Reap,
+    /// The find bar text changed.
+    FindQuery,
+    FindStep {
+        backwards: bool,
+    },
+    FindClose,
+    /// (current match, total matches) reported by the page.
+    FindResult {
+        request: u64,
+        result: Option<(u32, u32)>,
+    },
+    /// A login form was submitted on `url` (the page's real top-level address).
+    PasswordSubmitted {
+        tab: Uuid,
+        url: String,
+        username: String,
+        password: String,
+    },
+    /// The user clicked or tabbed into a login field on `url`.
+    PasswordFillRequested {
+        tab: Uuid,
+        url: String,
+    },
+    /// Show / Copy / Delete / Unblock on swiftfox://passwords.
+    PasswordPageAction {
+        tab: Uuid,
+        action: String,
+        id: String,
+    },
+    UserVerified(Verification),
 }
 
 struct TabSurface {
@@ -90,6 +139,7 @@ struct TabSurface {
     zoom: f64,
     internal: Option<(String, String)>,
     bookmarks_html: Option<Rc<RefCell<String>>>,
+    passwords_html: Option<Rc<RefCell<String>>>,
     left_at: Option<Instant>,
     keep_awake: bool,
     sleeping: bool,
@@ -100,12 +150,25 @@ struct TabSurface {
 }
 
 impl TabSurface {
+    fn app_page(&self) -> Option<(AppPage, Rc<RefCell<String>>)> {
+        self.bookmarks_html
+            .clone()
+            .map(|html| (AppPage::Bookmarks, html))
+            .or_else(|| {
+                self.passwords_html
+                    .clone()
+                    .map(|html| (AppPage::Passwords, html))
+            })
+    }
+
     fn load(&self) -> Option<TabLoad> {
         let url = &self.tab.url;
         if url == START_PAGE {
             Some(TabLoad::Start)
         } else if let Some(html) = &self.bookmarks_html {
             Some(TabLoad::Bookmarks(html.borrow().clone()))
+        } else if let Some(html) = &self.passwords_html {
+            Some(TabLoad::Passwords(html.borrow().clone()))
         } else if let Some((_, html)) = self.internal.as_ref().filter(|(name, _)| name == url) {
             Some(TabLoad::Html(html.clone()))
         } else if url == "about:blank" || valid_web_url(url) {
@@ -149,6 +212,14 @@ pub struct Browser {
     reap_armed: bool,
     chrome_dirty: Cell<bool>,
     chrome_focus: Cell<bool>,
+    findbar: FindBar,
+    find_open: bool,
+    find_request: u64,
+    /// This window's file in `sessions/` (none for Incognito windows).
+    session_path: Option<PathBuf>,
+    last_session: Option<WindowSession>,
+    /// A Show/Copy request waiting for Windows Hello: (tab, action, credential id).
+    pending_reveal: Option<(Uuid, String, Uuid)>,
 }
 
 /// One folder means one WebView2 browser process, so Task Manager shows a single task.
@@ -172,6 +243,9 @@ impl Browser {
         incognito: bool,
     ) -> wry::Result<Self> {
         let toolbar = Toolbar::create(frame::hwnd(window), proxy.clone(), incognito)?;
+        let findbar = FindBar::create(frame::hwnd(window), proxy.clone())?;
+        let session_path = (!incognito)
+            .then(|| session::sessions_dir().join(format!("window-{}.json", Uuid::new_v4())));
         Ok(Self {
             window: window as *const Window,
             proxy,
@@ -193,6 +267,12 @@ impl Browser {
             reap_armed: false,
             chrome_dirty: Cell::new(false),
             chrome_focus: Cell::new(false),
+            findbar,
+            find_open: false,
+            find_request: 0,
+            session_path,
+            last_session: None,
+            pending_reveal: None,
         })
     }
 
@@ -200,8 +280,70 @@ impl Browser {
         unsafe { &*self.window }
     }
 
-    pub fn open_initial_tab(&mut self) {
+    pub fn open_initial_tab(&mut self, restore: Option<PathBuf>) {
+        if let Some(path) = restore.filter(|path| path.parent() == Some(&session::sessions_dir())) {
+            if let Some(saved) = session::read(&path) {
+                let mut selected = None;
+                for (index, tab) in saved.tabs.into_iter().enumerate() {
+                    let load = match tab.url.as_str() {
+                        START_PAGE => TabLoad::Start,
+                        _ if valid_web_url(&tab.url) => TabLoad::Url(tab.url.clone()),
+                        _ => continue,
+                    };
+                    let id = self.insert_tab(tab.url, load, self.order.len(), 1.0);
+                    if let Some(surface) = self.tabs.get_mut(&id) {
+                        surface.tab.title = tab.title;
+                        surface.skip_restore_history = true;
+                    }
+                    if index == saved.active {
+                        selected = Some(id);
+                    }
+                }
+                if let Some(id) = selected.or_else(|| self.order.first().copied()) {
+                    self.session_path = Some(path);
+                    self.select_tab(id);
+                    self.save_session(false);
+                    return;
+                }
+            }
+        }
         self.new_tab(None);
+    }
+
+    fn save_session(&mut self, closed: bool) {
+        let Some(path) = &self.session_path else {
+            return;
+        };
+        let mut active = 0;
+        let mut tabs = Vec::new();
+        for id in &self.order {
+            let tab = &self.tabs[id].tab;
+            if !valid_web_url(&tab.url) && tab.url != START_PAGE {
+                continue;
+            }
+            if Some(*id) == self.active {
+                active = tabs.len();
+            }
+            tabs.push(SessionTab {
+                url: tab.url.clone(),
+                title: tab.title.clone(),
+            });
+        }
+        let snapshot = WindowSession {
+            pid: std::process::id(),
+            closed_at: closed.then(|| chrono::Utc::now().timestamp_millis()),
+            active,
+            tabs,
+        };
+        if self.last_session.as_ref() != Some(&snapshot) && session::write(path, &snapshot).is_ok()
+        {
+            self.last_session = Some(snapshot);
+        }
+    }
+
+    pub fn close_window(&mut self, control_flow: &mut ControlFlow) {
+        self.save_session(true);
+        *control_flow = ControlFlow::Exit;
     }
 
     pub fn pump(&mut self, control_flow: &mut ControlFlow) {
@@ -211,6 +353,9 @@ impl Browser {
         }
         if self.chrome_dirty.replace(false) {
             self.flush_chrome_state(self.chrome_focus.replace(false));
+            if !matches!(control_flow, ControlFlow::ExitWithCode(_)) {
+                self.save_session(false);
+            }
         }
         if !matches!(control_flow, ControlFlow::ExitWithCode(_)) {
             *control_flow = self
@@ -239,6 +384,16 @@ impl Browser {
         self.toolbar
             .chrome_height(self.bookmarks_bar_visible())
             .max(0) as u32
+    }
+
+    /// Top of the page area: below the toolbar and, when open, the find bar.
+    fn page_top(&self) -> u32 {
+        let find = if self.find_open {
+            self.findbar.height()
+        } else {
+            0
+        };
+        self.toolbar_height() + find
     }
 
     pub fn resize(&mut self) {
@@ -278,12 +433,16 @@ impl Browser {
         let Some(size) = frame::client_size(self.window()) else {
             return;
         };
-        let page_top = self.toolbar_height().min(size.height);
+        let page_top = self.page_top().min(size.height);
+        if self.find_open {
+            self.findbar
+                .place(self.toolbar_height() as i32, size.width as i32);
+        }
         // The New Tab page is drawn by the toolbar, so it covers the whole client area.
         let toolbar_height = if Self::is_new_tab_page(&self.active_url()) {
             size.height
         } else {
-            page_top
+            self.toolbar_height().min(size.height)
         };
         let toolbar = (size.width, toolbar_height);
         if self.applied_toolbar != Some(toolbar) {
@@ -376,6 +535,7 @@ impl Browser {
                         if !s.tab.is_incognito
                             && !is_restore
                             && url != BOOKMARKS_WEBVIEW_URL
+                            && url != PASSWORDS_WEBVIEW_URL
                             && valid_web_url(&url)
                         {
                             self.store.add_history(&title, &url);
@@ -438,6 +598,25 @@ impl Browser {
                 self.reap_armed = false;
                 self.graveyard.clear();
             }
+            UserEvent::FindQuery => self.run_find(false, true),
+            UserEvent::FindStep { backwards } => self.find_step(backwards),
+            UserEvent::FindClose => self.close_find(true),
+            UserEvent::FindResult { request, result } => {
+                if self.find_open && self.find_request == request {
+                    self.findbar.set_result(result);
+                }
+            }
+            UserEvent::PasswordSubmitted {
+                tab,
+                url,
+                username,
+                password,
+            } => self.offer_to_save_password(tab, &url, &username, &password),
+            UserEvent::PasswordFillRequested { tab, url } => self.fill_password(tab, &url),
+            UserEvent::PasswordPageAction { tab, action, id } => {
+                self.password_page_action(tab, &action, &id)
+            }
+            UserEvent::UserVerified(result) => self.finish_verification(result),
         }
     }
 
@@ -458,11 +637,12 @@ impl Browser {
             Hotkey::Forward => self.go_forward(),
             Hotkey::History => self.show_history_page(),
             Hotkey::Bookmarks => self.show_bookmarks_page(),
-            Hotkey::Incognito => {
-                if let Ok(exe) = std::env::current_exe() {
-                    let _ = std::process::Command::new(exe).arg("--incognito").spawn();
-                }
-            }
+            Hotkey::Incognito => self.handle_menu(MenuAction::Incognito, control_flow),
+            Hotkey::Find => self.open_find(),
+            Hotkey::FindNext => self.find_step(false),
+            Hotkey::FindPrevious => self.find_step(true),
+            Hotkey::Downloads => self.handle_menu(MenuAction::Downloads, control_flow),
+            Hotkey::DevTools => self.handle_menu(MenuAction::DevTools, control_flow),
         }
     }
 
@@ -523,9 +703,12 @@ impl Browser {
             MenuAction::NewWindow => {
                 if let Ok(exe) = std::env::current_exe() {
                     let mut command = std::process::Command::new(exe);
-                    if self.incognito {
-                        command.arg("--incognito");
-                    }
+                    // A new window starts empty instead of restoring the last session.
+                    command.arg(if self.incognito {
+                        "--incognito"
+                    } else {
+                        "--new-window"
+                    });
                     let _ = command.spawn();
                 }
             }
@@ -536,6 +719,14 @@ impl Browser {
             }
             MenuAction::History => self.show_history_page(),
             MenuAction::Bookmarks => self.show_bookmarks_page(),
+            MenuAction::Passwords => self.show_passwords_page(),
+            MenuAction::Find => self.open_find(),
+            MenuAction::Downloads => self.open_downloads(),
+            MenuAction::DevTools if self.active_url() != PASSWORDS_PAGE => {
+                if let Some(core) = self.active_page().and_then(webview_core) {
+                    let _ = unsafe { core.OpenDevToolsWindow() };
+                }
+            }
             MenuAction::Print => {
                 if let Some(page) = self.active_page() {
                     let _ = page.evaluate_script("window.print()");
@@ -567,10 +758,9 @@ impl Browser {
                 self.apply_layout();
                 self.push_chrome_state();
             }
+            MenuAction::DevTools => {}
             MenuAction::About => self.new_tab(Some("about:swiftfox".to_string())),
-            MenuAction::Exit => {
-                *control_flow = ControlFlow::Exit;
-            }
+            MenuAction::Exit => self.close_window(control_flow),
         }
     }
 
@@ -639,10 +829,11 @@ impl Browser {
     fn insert_tab(&mut self, url: String, load: TabLoad, index: usize, zoom: f64) -> Uuid {
         let tab = Tab::new(url.clone(), self.incognito);
         let id = tab.id;
-        let (internal, bookmarks_html) = match load {
-            TabLoad::Html(html) => (Some((url, html)), None),
-            TabLoad::Bookmarks(html) => (None, Some(Rc::new(RefCell::new(html)))),
-            _ => (None, None),
+        let (internal, bookmarks_html, passwords_html) = match load {
+            TabLoad::Html(html) => (Some((url, html)), None, None),
+            TabLoad::Bookmarks(html) => (None, Some(Rc::new(RefCell::new(html))), None),
+            TabLoad::Passwords(html) => (None, None, Some(Rc::new(RefCell::new(html)))),
+            _ => (None, None, None),
         };
         self.order.insert(index, id);
         self.tabs.insert(
@@ -654,6 +845,7 @@ impl Browser {
                 zoom,
                 internal,
                 bookmarks_html,
+                passwords_html,
                 left_at: None,
                 keep_awake: false,
                 sleeping: false,
@@ -676,11 +868,7 @@ impl Browser {
         let Some(load) = tab.load() else {
             return false;
         };
-        let page = match self.build_page_webview(
-            id,
-            tab.bookmarks_html.clone(),
-            tab.active_downloads.clone(),
-        ) {
+        let page = match self.build_page_webview(id, tab.app_page(), tab.active_downloads.clone()) {
             Ok(page) => page,
             Err(error) => {
                 eprintln!("SwiftFox tab creation failed: {error}");
@@ -697,6 +885,7 @@ impl Browser {
             TabLoad::Url(url) => page.load_url(&url),
             TabLoad::Html(html) => page.load_html(&html),
             TabLoad::Bookmarks(_) => page.load_url(BOOKMARKS_WEBVIEW_URL),
+            TabLoad::Passwords(_) => page.load_url(PASSWORDS_WEBVIEW_URL),
             TabLoad::Start => return true,
         };
         if let Err(error) = result {
@@ -711,19 +900,17 @@ impl Browser {
     fn build_page_webview(
         &self,
         tab_id: Uuid,
-        bookmarks_html: Option<Rc<RefCell<String>>>,
+        app_page: Option<(AppPage, Rc<RefCell<String>>)>,
         active_downloads: Rc<Cell<usize>>,
     ) -> wry::Result<WebView> {
         let size = frame::client_size(self.window()).unwrap_or_else(|| self.window().inner_size());
         let proxy = self.proxy.clone();
         let proxy3 = self.proxy.clone();
 
+        let kind = app_page.as_ref().map(|(kind, _)| *kind);
         let mut web_context = shared_web_context(self.incognito);
         let builder = WebViewBuilder::with_web_context(&mut web_context)
-            .with_bounds(Self::content_rect(
-                size,
-                self.toolbar_height().min(size.height),
-            ))
+            .with_bounds(Self::content_rect(size, self.page_top().min(size.height)))
             .with_visible(false)
             .with_initialization_script_for_main_only(
                 include_str!("../assets/tab-activity.js"),
@@ -731,7 +918,7 @@ impl Browser {
             )
             .with_incognito(self.incognito)
             .with_background_color((255, 255, 255, 255))
-            .with_devtools(cfg!(debug_assertions))
+            .with_devtools(kind != Some(AppPage::Passwords))
             .with_document_title_changed_handler(move |title| {
                 let _ = proxy.send_event(UserEvent::TitleChanged { id: tab_id, title });
             })
@@ -741,42 +928,45 @@ impl Browser {
                 }
                 false
             });
-        let is_bookmarks = bookmarks_html.is_some();
-        let builder = if let Some(html) = bookmarks_html {
-            let ipc = self.proxy.clone();
+        let builder = if kind.is_none() && !self.incognito {
+            builder.with_initialization_script_for_main_only(
+                include_str!("../assets/password-manager.js"),
+                true,
+            )
+        } else {
+            builder
+        };
+        let builder = if let Some((kind, html)) = app_page {
+            let (protocol, address, webview_url) = match kind {
+                AppPage::Bookmarks => (BOOKMARKS_PROTOCOL, BOOKMARKS_URL, BOOKMARKS_WEBVIEW_URL),
+                AppPage::Passwords => (PASSWORDS_PROTOCOL, PASSWORDS_URL, PASSWORDS_WEBVIEW_URL),
+            };
             let navigation = self.proxy.clone();
             builder
-                .with_custom_protocol(BOOKMARKS_PROTOCOL.into(), move |_, request| {
+                .with_custom_protocol(protocol.into(), move |_, request| {
                     let response = wry::http::Response::builder();
-                    if request.uri() == BOOKMARKS_URL {
+                    if request.uri() == address {
                         response
                             .header("Content-Type", "text/html; charset=utf-8")
-                            .header("Content-Security-Policy", "default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+                            .header("Content-Security-Policy", APP_PAGE_CSP)
                             .header("Cache-Control", "no-store")
                             .body(std::borrow::Cow::Owned(html.borrow().as_bytes().to_vec()))
-                            .expect("valid bookmarks response")
+                            .expect("valid internal page response")
                     } else {
-                        response.status(404).body(std::borrow::Cow::Borrowed(b"" as &[u8]))
-                            .expect("valid bookmarks error response")
+                        response
+                            .status(404)
+                            .body(std::borrow::Cow::Borrowed(b"" as &[u8]))
+                            .expect("valid internal page error response")
                     }
                 })
                 .with_navigation_handler(move |url| {
-                    if url == BOOKMARKS_WEBVIEW_URL {
+                    if url == webview_url {
                         return true;
                     }
                     if valid_web_url(&url) {
                         let _ = navigation.send_event(UserEvent::NewWindow { url });
                     }
                     false
-                })
-                .with_ipc_handler(move |request| {
-                    if request.uri() == BOOKMARKS_WEBVIEW_URL {
-                        if let Ok(url) = serde_json::from_str::<String>(request.body()) {
-                            if valid_web_url(&url) {
-                                let _ = ipc.send_event(UserEvent::RemoveBookmark { tab: tab_id, url });
-                            }
-                        }
-                    }
                 })
         } else {
             builder
@@ -786,11 +976,17 @@ impl Browser {
         let mut host = windows::Win32::Foundation::HWND::default();
         unsafe { webview.controller().ParentWindow(&mut host)? };
         crate::frame::install_page_background(host);
-        let settings = unsafe { webview.controller().CoreWebView2()?.Settings()? };
-        unsafe { settings.SetIsWebMessageEnabled(is_bookmarks)? };
+        let core = unsafe { webview.controller().CoreWebView2()? };
+        let settings = unsafe { core.Settings()? };
+        unsafe {
+            settings.SetIsWebMessageEnabled(true)?;
+            settings.SetAreDevToolsEnabled(kind != Some(AppPage::Passwords))?;
+        }
+        disable_builtin_autofill(&settings);
         attach_shortcuts(&webview, self.proxy.clone());
         attach_favicon(&webview, tab_id, self.proxy.clone());
         attach_navigation(&webview, tab_id, self.proxy.clone());
+        attach_messages(&core, tab_id, kind, self.proxy.clone());
         track_downloads(&webview, active_downloads);
         Ok(webview)
     }
@@ -799,6 +995,7 @@ impl Browser {
         if self.active == Some(id) || !self.ensure_page(id) {
             return;
         }
+        self.close_find(false);
         let previous = self.active.replace(id);
         if let Some(prev) = previous {
             if let Some(page) = self.tabs.get(&prev).and_then(|tab| tab.webview.as_ref()) {
@@ -998,10 +1195,11 @@ impl Browser {
         }
         if self.order.is_empty() {
             self.active = None;
-            *control_flow = ControlFlow::Exit;
+            self.close_window(control_flow);
             return;
         }
         if was_active {
+            self.close_find(false);
             self.active = None;
             if let Some(next) = neighbor {
                 self.select_tab(next);
@@ -1031,7 +1229,9 @@ impl Browser {
         let Some(s) = self.tabs.get_mut(&id) else {
             return;
         };
-        let url = if s.bookmarks_html.is_some() && url == BOOKMARKS_WEBVIEW_URL {
+        let url = if s.passwords_html.is_some() && url == PASSWORDS_WEBVIEW_URL {
+            PASSWORDS_PAGE.to_owned()
+        } else if s.bookmarks_html.is_some() && url == BOOKMARKS_WEBVIEW_URL {
             BOOKMARKS_PAGE.to_owned()
         } else if url == "about:blank" || url.starts_with("data:text/html;charset=utf-8;base64,") {
             s.internal.as_ref().map_or(url, |(name, _)| name.clone())
@@ -1066,6 +1266,10 @@ impl Browser {
                 self.show_bookmarks_page();
                 return;
             }
+            PASSWORDS_PAGE => {
+                self.show_passwords_page();
+                return;
+            }
             _ => {}
         }
         let url = resolve_input(input);
@@ -1079,6 +1283,14 @@ impl Browser {
         };
         self.dismiss_overlay();
 
+        if self
+            .tabs
+            .get(&id)
+            .is_some_and(|tab| tab.app_page().is_some())
+        {
+            self.new_tab(Some(url));
+            return;
+        }
         let fresh = self.tabs.get(&id).is_some_and(|tab| tab.webview.is_none());
         if fresh {
             let original_url = self.active_url();
@@ -1262,6 +1474,321 @@ impl Browser {
             }
         }
         self.open_html_tab(url, &html);
+    }
+
+    fn open_find(&mut self) {
+        if self.active_page().is_none() {
+            return;
+        }
+        self.find_open = true;
+        self.apply_layout();
+        self.findbar.focus();
+        self.run_find(false, true);
+    }
+
+    fn find_step(&mut self, backwards: bool) {
+        if self.find_open {
+            self.run_find(backwards, false);
+        } else {
+            self.open_find();
+        }
+    }
+
+    fn close_find(&mut self, restore_focus: bool) {
+        if !self.find_open {
+            return;
+        }
+        self.find_open = false;
+        self.findbar.hide();
+        self.apply_layout();
+        if restore_focus {
+            self.restore_focus();
+        }
+    }
+
+    fn run_find(&mut self, backwards: bool, restart: bool) {
+        if !self.find_open {
+            return;
+        }
+        self.find_request = self.find_request.wrapping_add(1);
+        let request = self.find_request;
+        let query = self.findbar.query();
+        let proxy = self.proxy.clone();
+        if query.is_empty() {
+            self.findbar.set_result(None);
+        }
+        if let Some(page) = self.active_page() {
+            let _ = page.evaluate_script_with_callback(
+                &find_script(&query, backwards, restart),
+                move |json| {
+                    let result = (!query.is_empty())
+                        .then(|| serde_json::from_str::<(u32, u32)>(&json).ok())
+                        .flatten();
+                    let _ = proxy.send_event(UserEvent::FindResult { request, result });
+                },
+            );
+        }
+    }
+
+    fn open_downloads(&mut self) {
+        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_9;
+
+        if self.active_page().is_none() {
+            self.open_tab(
+                "about:blank".to_owned(),
+                TabLoad::Url("about:blank".to_owned()),
+            );
+        }
+        let opened = self
+            .active_page()
+            .and_then(webview_core)
+            .and_then(|core| core.cast::<ICoreWebView2_9>().ok())
+            .is_some_and(|core| unsafe { core.OpenDefaultDownloadDialog().is_ok() });
+        if !opened {
+            self.toolbar
+                .alert("Could not open downloads. Check that WebView2 Runtime is up to date.");
+        }
+    }
+
+    fn show_passwords_page(&mut self) {
+        if self.incognito {
+            self.toolbar
+                .alert("Saved passwords are available in regular windows.");
+            return;
+        }
+        let Some((rows, blocked)) = self.password_rows() else {
+            return;
+        };
+        if self.active_url() == PASSWORDS_PAGE {
+            self.refresh_passwords_pages();
+        } else {
+            self.open_tab(
+                PASSWORDS_PAGE.to_owned(),
+                TabLoad::Passwords(passwords_document(&rows, &blocked)),
+            );
+        }
+    }
+
+    fn password_rows(&self) -> Option<(String, String)> {
+        let vault = passwords::vault()
+            .read()
+            .inspect_err(|_| {
+                self.toolbar
+                    .alert("Could not unlock the local password vault.");
+            })
+            .ok()?;
+        let mut rows = String::new();
+        for credential in vault.sorted() {
+            use std::fmt::Write;
+            let host = html_escape(&display_host(&credential.origin));
+            let name = html_escape(&credential.username);
+            let query = html_escape(
+                &format!("{} {}", credential.origin, credential.username).to_lowercase(),
+            );
+            let id = credential.id;
+            let _ = write!(
+                rows,
+                r#"<div class="row" data-q="{query}"><div><b>{host}</b><div class="u">{name}</div></div>
+                <button class="remove" data-act="show" data-id="{id}">Show</button>
+                <button data-act="copy" data-id="{id}">Copy</button>
+                <button data-act="delete" data-id="{id}">Delete</button></div>"#
+            );
+        }
+        let mut blocked = String::new();
+        if !vault.never.is_empty() {
+            blocked.push_str("<h2>Never save</h2>");
+        }
+        for origin in vault.never {
+            use std::fmt::Write;
+            let label = html_escape(&origin);
+            let _ = write!(
+                blocked,
+                r#"<div class="row"><div>{label}</div><button class="remove" data-act="unblock" data-id="{label}">Remove</button></div>"#
+            );
+        }
+        Some((rows, blocked))
+    }
+
+    fn refresh_passwords_pages(&self) {
+        let Some((rows, blocked)) = self.password_rows() else {
+            return;
+        };
+        let html = passwords_document(&rows, &blocked);
+        let script = format!(
+            "window.updatePasswordRows?.({}, {})",
+            json!(rows),
+            json!(blocked)
+        );
+        for tab in self.tabs.values() {
+            if let Some(cache) = &tab.passwords_html {
+                *cache.borrow_mut() = html.clone();
+                if let Some(page) = &tab.webview {
+                    let _ = page.evaluate_script(&script);
+                }
+            }
+        }
+    }
+
+    fn offer_to_save_password(&self, tab: Uuid, url: &str, username: &str, password: &str) {
+        let owner = frame::hwnd(self.window());
+        if self.incognito || self.active != Some(tab) || !passwords::recent_user_input(owner, 1500)
+        {
+            return;
+        }
+        let Some(origin) = password_origin(url) else {
+            return;
+        };
+        let vault = passwords::vault();
+        let Ok(saved) = vault.read() else {
+            self.toolbar
+                .alert("Could not unlock the local password vault.");
+            return;
+        };
+        let decision = saved.classify(&origin, username, password);
+        if !matches!(decision, SaveOutcome::New | SaveOutcome::Update(_)) {
+            return;
+        }
+        let choice = passwords::ask_to_save(
+            owner,
+            &display_host(&origin),
+            username,
+            matches!(decision, SaveOutcome::Update(_)),
+        );
+        if choice == SaveChoice::NotNow {
+            return;
+        }
+        let saved = vault.update(|vault| match choice {
+            SaveChoice::Save if vault.classify(&origin, username, password) == decision => {
+                vault.upsert(&origin, username, password);
+            }
+            SaveChoice::Never => vault.block(&origin),
+            _ => {}
+        });
+        if saved.is_err() {
+            self.toolbar
+                .alert("Could not update the local password vault.");
+        } else {
+            self.refresh_passwords_pages();
+        }
+    }
+
+    fn fill_password(&self, tab: Uuid, url: &str) {
+        let owner = frame::hwnd(self.window());
+        if self.incognito || self.active != Some(tab) || !passwords::recent_user_input(owner, 1500)
+        {
+            return;
+        }
+        let Some(origin) = password_origin(url) else {
+            return;
+        };
+        let Some(page) = self.active_page().filter(|page| {
+            page.url()
+                .ok()
+                .as_deref()
+                .and_then(password_origin)
+                .as_ref()
+                == Some(&origin)
+        }) else {
+            return;
+        };
+        let vault = passwords::vault();
+        let Ok(saved) = vault.read() else { return };
+        let credentials = saved.for_origin(&origin);
+        if credentials.is_empty() {
+            return;
+        }
+        let usernames: Vec<_> = credentials
+            .iter()
+            .map(|item| item.username.clone())
+            .collect();
+        let Some(credential) = passwords::choose_account(owner, &display_host(&origin), &usernames)
+            .and_then(|index| credentials.get(index))
+        else {
+            return;
+        };
+        // Evaluate the origin in the target document too, in case it navigated while the menu was open.
+        let script = format!(
+            "if (location.origin === {}) window.__swiftFoxFillLogin?.({}, {})",
+            json!(origin),
+            json!(credential.username),
+            json!(credential.password)
+        );
+        if page.evaluate_script(&script).is_ok() {
+            let _ = vault.update(|vault| vault.touch(credential.id));
+        }
+    }
+
+    fn password_page_action(&mut self, tab: Uuid, action: &str, id: &str) {
+        if self.incognito || self.active != Some(tab) || self.active_url() != PASSWORDS_PAGE {
+            return;
+        }
+        let vault = passwords::vault();
+        if action == "unblock" {
+            if vault.update(|vault| vault.unblock(id)).is_ok() {
+                self.refresh_passwords_pages();
+            } else {
+                self.toolbar
+                    .alert("Could not update the local password vault.");
+            }
+            return;
+        }
+        let Ok(id) = Uuid::parse_str(id) else { return };
+        match action {
+            "delete" if self.toolbar.confirm("Delete this saved password?") => {
+                if vault.update(|vault| vault.remove(id)).is_ok() {
+                    self.refresh_passwords_pages();
+                } else {
+                    self.toolbar
+                        .alert("Could not update the local password vault.");
+                }
+            }
+            "show" | "copy" if self.pending_reveal.is_none() => {
+                self.pending_reveal = Some((tab, action.to_owned(), id));
+                if !passwords::start_windows_hello(frame::hwnd(self.window()), self.proxy.clone()) {
+                    self.finish_verification(Verification::Unavailable);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn finish_verification(&mut self, result: Verification) {
+        if self.pending_reveal.is_none() {
+            return;
+        }
+        if result == Verification::Verified {
+            self.complete_reveal();
+        } else {
+            self.pending_reveal = None;
+            if result == Verification::Unavailable {
+                self.toolbar
+                    .alert("Set up Windows Hello to show or copy saved passwords.");
+            }
+        }
+    }
+
+    fn complete_reveal(&mut self) {
+        let Some((tab, action, id)) = self.pending_reveal.take() else {
+            return;
+        };
+        if self.active != Some(tab) || self.active_url() != PASSWORDS_PAGE {
+            return;
+        }
+        let Ok(vault) = passwords::vault().read() else {
+            return;
+        };
+        let Some(item) = vault.get(id) else { return };
+        if action == "copy" {
+            if !passwords::copy_to_clipboard(frame::hwnd(self.window()), &item.password) {
+                self.toolbar.alert("Could not copy the password.");
+            }
+        } else {
+            self.toolbar.alert(&format!(
+                "Password for {}\n\n{}",
+                display_host(&item.origin),
+                item.password
+            ));
+        }
     }
 
     fn cancel_suggestions(&mut self) {
@@ -1703,6 +2230,219 @@ fn wake_webview(webview: &WebView) {
     }
 }
 
+/// Turn off WebView2's own password and form autofill so SwiftFox's local
+/// password manager is the only one asking to save.
+fn disable_builtin_autofill(
+    settings: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings,
+) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings4;
+    use windows::core::Interface;
+    if let Ok(settings) = settings.cast::<ICoreWebView2Settings4>() {
+        unsafe {
+            let _ = settings.SetIsPasswordAutosaveEnabled(false);
+            let _ = settings.SetIsGeneralAutofillEnabled(false);
+        }
+    }
+}
+
+/// Route `chrome.webview.postMessage` calls. The page address comes from
+/// WebView2 (`Source`), never from the message, so a page cannot pretend to be
+/// another site or an internal SwiftFox page.
+fn attach_messages(
+    core: &ICoreWebView2,
+    tab: Uuid,
+    app_page: Option<AppPage>,
+    proxy: EventLoopProxy<UserEvent>,
+) {
+    use webview2_com::{take_pwstr, WebMessageReceivedEventHandler};
+    use windows::Win32::System::WinRT::EventRegistrationToken;
+
+    let handler = WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else {
+            return Ok(());
+        };
+        let mut source = windows::core::PWSTR::null();
+        unsafe { args.Source(&mut source)? };
+        let source = take_pwstr(source);
+        let mut body = windows::core::PWSTR::null();
+        if unsafe { args.TryGetWebMessageAsString(&mut body) }.is_err() {
+            return Ok(());
+        }
+        let body = take_pwstr(body);
+        if let Some(event) = route_message(tab, app_page, &source, &body) {
+            let _ = proxy.send_event(event);
+        }
+        Ok(())
+    }));
+    let mut token = EventRegistrationToken::default();
+    let _ = unsafe { core.add_WebMessageReceived(&handler, &mut token) };
+}
+
+fn route_message(
+    tab: Uuid,
+    app_page: Option<AppPage>,
+    source: &str,
+    body: &str,
+) -> Option<UserEvent> {
+    match app_page {
+        Some(AppPage::Bookmarks) => {
+            if source != BOOKMARKS_WEBVIEW_URL {
+                return None;
+            }
+            let url = serde_json::from_str::<String>(body).ok()?;
+            valid_web_url(&url).then_some(UserEvent::RemoveBookmark { tab, url })
+        }
+        Some(AppPage::Passwords) => {
+            if source != PASSWORDS_WEBVIEW_URL {
+                return None;
+            }
+            let value: serde_json::Value = serde_json::from_str(body).ok()?;
+            Some(UserEvent::PasswordPageAction {
+                tab,
+                action: value.get("action")?.as_str()?.to_owned(),
+                id: value.get("id")?.as_str()?.to_owned(),
+            })
+        }
+        None => {
+            password_origin(source)?;
+            let value: serde_json::Value = serde_json::from_str(body).ok()?;
+            match value.get("type")?.as_str()? {
+                "pw-save" => {
+                    let password = value.get("password")?.as_str()?;
+                    if password.is_empty() || password.len() > 16_384 {
+                        return None;
+                    }
+                    let username = value.get("username").and_then(|v| v.as_str()).unwrap_or("");
+                    if username.len() > 2048 {
+                        return None;
+                    }
+                    Some(UserEvent::PasswordSubmitted {
+                        tab,
+                        url: source.to_owned(),
+                        username: username.trim().to_owned(),
+                        password: password.to_owned(),
+                    })
+                }
+                "pw-fill" => Some(UserEvent::PasswordFillRequested {
+                    tab,
+                    url: source.to_owned(),
+                }),
+                _ => None,
+            }
+        }
+    }
+}
+
+/// Runs `window.find` in the page and reports `[current, total]` matches.
+fn find_script(query: &str, backwards: bool, restart: bool) -> String {
+    format!(
+        r#"(() => {{
+  const q = {query}, back = {backwards}, restart = {restart};
+  const sel = getSelection();
+  if (!q) {{ sel.removeAllRanges(); return [0, 0]; }}
+  if (restart) sel.removeAllRanges();
+  const found = window.find(q, false, back, true, false, false, false);
+  const body = document.body;
+  if (!body) return [0, 0];
+  const needle = q.toLocaleLowerCase();
+  const count = (text) => {{
+    let n = 0, i = 0;
+    text = text.toLocaleLowerCase();
+    while ((i = text.indexOf(needle, i)) !== -1) {{ n++; i += needle.length; }}
+    return n;
+  }};
+  const total = count(body.innerText || '');
+  if (!found || !sel.rangeCount) return [0, total];
+  const before = document.createRange();
+  before.setStart(body, 0);
+  const range = sel.getRangeAt(0);
+  try {{ before.setEnd(range.startContainer, range.startOffset); }} catch (_) {{ return [1, total]; }}
+  return [count(before.toString()) + 1, total];
+}})()"#,
+        query = json!(query),
+    )
+}
+
+/// Is `pid` a running SwiftFox process? Used to avoid restoring a window that is still open.
+fn swiftfox_running(pid: u32) -> bool {
+    use windows::Win32::Foundation::STILL_ACTIVE;
+    use windows::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    if pid == std::process::id() {
+        return false;
+    }
+    unsafe {
+        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return false;
+        };
+        let mut code = 0u32;
+        let alive = GetExitCodeProcess(process, &mut code).is_ok() && code == STILL_ACTIVE.0 as u32;
+        let mut name = [0u16; 520];
+        let mut len = name.len() as u32;
+        let ours = QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            windows::core::PWSTR(name.as_mut_ptr()),
+            &mut len,
+        )
+        .is_ok()
+            && String::from_utf16_lossy(&name[..len as usize])
+                .to_ascii_lowercase()
+                .ends_with("swiftfox.exe");
+        let _ = windows::Win32::Foundation::CloseHandle(process);
+        alive && ours
+    }
+}
+
+/// Decide which saved windows to reopen at launch. Returns the files this
+/// process should restore; the first is restored here, the rest in new processes.
+pub fn plan_session_restore() -> Vec<PathBuf> {
+    let dir = session::sessions_dir();
+    let saved = session::list(&dir);
+    let plan = session::plan_restore(&saved, swiftfox_running);
+    for path in &plan.discard {
+        let _ = std::fs::remove_file(path);
+    }
+    plan.restore
+}
+
+fn passwords_document(rows: &str, blocked: &str) -> String {
+    let footer = format!(
+        r#"<style>
+  .row .pw {{ margin-left: auto; align-self: center; font: 13px Consolas, monospace; color: #3c4043; min-width: 120px; text-align: right; }}
+  .row .pw ~ .remove {{ margin-left: 0; }}
+  .note {{ color: #5f6368; font-size: 13px; line-height: 1.5; margin-top: 24px; }}
+  #blocked h2 {{ margin-top: 28px; }}
+</style>
+<div id="blocked">{blocked}</div>
+<p class="note">Saved passwords are encrypted with your Windows account (DPAPI) and stored only on this PC.
+SwiftFox never uploads them. Showing or copying a password asks Windows to confirm it is you.</p>
+<script>
+  const list = document.getElementById('list');
+  const send = (action, id) => window.chrome.webview.postMessage(JSON.stringify({{action, id}}));
+  document.addEventListener('click', (event) => {{
+    const button = event.target.closest('button[data-act]');
+    if (!button || !event.isTrusted) return;
+    send(button.dataset.act, button.dataset.id);
+  }});
+  window.updatePasswordRows = (rows, blocked) => {{
+    list.innerHTML = rows;
+    document.getElementById('blocked').innerHTML = blocked;
+    apply();
+  }};
+</script>"#
+    );
+    internal_document(
+        "Passwords",
+        "Search passwords",
+        rows,
+        "No saved passwords. SwiftFox offers to save one when you sign in to a site.",
+        &footer,
+    )
+}
+
 fn bookmarks_document(rows: &str) -> String {
     internal_document(
         "Bookmarks",
@@ -1715,7 +2455,7 @@ fn bookmarks_document(rows: &str) -> String {
   list.addEventListener('click', (event) => {
     const button = event.target.closest('button[data-url]');
     if (!button || !event.isTrusted) return;
-    window.ipc.postMessage(JSON.stringify(button.dataset.url));
+    window.chrome.webview.postMessage(JSON.stringify(button.dataset.url));
   });
   window.updateBookmarkRows = (rows) => {
     const previous = document.activeElement;
@@ -1892,6 +2632,7 @@ enum TabLoad {
     Url(String),
     Html(String),
     Bookmarks(String),
+    Passwords(String),
 }
 
 const ABOUT_HTML: &str = concat!(

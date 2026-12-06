@@ -6,8 +6,10 @@
 #![windows_subsystem = "windows"]
 
 mod browser;
+mod findbar;
 mod frame;
 mod hotkeys;
+mod passwords;
 mod power;
 mod suggestions;
 mod toolbar;
@@ -19,7 +21,7 @@ use swiftfox_core::constants;
 use tao::platform::windows::EventLoopBuilderExtWindows;
 use tao::{
     event::{Event, StartCause, WindowEvent},
-    event_loop::{ControlFlow, EventLoopBuilder},
+    event_loop::EventLoopBuilder,
     window::WindowBuilder,
 };
 use ui_dispatch::UiDispatch;
@@ -45,7 +47,18 @@ fn main() {
     // It has to be set before the window and the first WebView exist.
     set_app_user_model_id();
 
-    let incognito = std::env::args().any(|a| a == "--incognito");
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let incognito = args.iter().any(|arg| arg == "--incognito");
+    let restore = if incognito || args.iter().any(|arg| arg == "--new-window") {
+        Vec::new()
+    } else if args.first().is_some_and(|arg| arg == "--restore-window") {
+        args.get(1)
+            .map(std::path::PathBuf::from)
+            .into_iter()
+            .collect()
+    } else {
+        browser::plan_session_restore()
+    };
 
     let ui = Rc::new(UiDispatch::new());
     let message_ui = Rc::clone(&ui);
@@ -78,7 +91,16 @@ fn main() {
 
     let mut browser = Browser::new(&window, proxy.clone(), incognito)
         .expect("failed to create SwiftFox browser (is WebView2 Runtime installed?)");
-    browser.open_initial_tab();
+    let mut restore = restore.into_iter();
+    browser.open_initial_tab(restore.next());
+    if let Ok(exe) = std::env::current_exe() {
+        for path in restore {
+            let _ = std::process::Command::new(&exe)
+                .arg("--restore-window")
+                .arg(path)
+                .spawn();
+        }
+    }
     ui.start(browser, proxy);
 
     event_loop.run(move |event, _, control_flow| {
@@ -95,7 +117,7 @@ fn main() {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                *control_flow = ControlFlow::Exit;
+                ui.enqueue(|browser, flow| browser.close_window(flow));
             }
             Event::WindowEvent {
                 event: WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. },

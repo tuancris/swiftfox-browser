@@ -11,12 +11,13 @@ private final class BrowserMessageHandler: NSObject, WKScriptMessageHandler {
     }
 }
 
-final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUIDelegate {
     static let tabStripHeight: CGFloat = 40
 
     let incognito: Bool
     private let initialURL: URL
     private let resources: BrowserResources
+    private let downloads: DownloadManager
     private let pageData: WKWebsiteDataStore
     private let pageHost = NSView()
     private var toolbar: WKWebView!
@@ -50,17 +51,26 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
     private var bookmarksPinned = false
     private var menuOpen = false
     private var suggestionsOpen = false
-    private var downloads = Set<WKDownload>()
+    private let restoring: SessionWindow?
+    private lazy var passwordAutofill = PasswordAutofill(browser: self)
+    private var findBar: FindBar?
+    private var verifyingPassword = false
+
+    func isActivePage(_ page: WKWebView) -> Bool { active?.webView === page && view.window?.isKeyWindow == true }
+    private var mediaDecisions: [String: WKPermissionDecision] = [:]
     private(set) var dragRegion: ClosedRange<CGFloat>?
 
     private var bookmarksVisible: Bool {
         bookmarksPinned || (active?.url ?? startURL) == startURL
     }
 
-    init(incognito: Bool, initialURL: URL) {
+    init(incognito: Bool, initialURL: URL, restoring: SessionWindow? = nil) {
         self.incognito = incognito
         self.initialURL = initialURL
-        resources = BrowserResources(incognito: incognito)
+        self.restoring = incognito ? nil : restoring
+        let downloads = incognito ? DownloadManager(persistent: false) : DownloadManager.shared
+        self.downloads = downloads
+        resources = BrowserResources(incognito: incognito, downloads: downloads)
         pageData = incognito ? .nonPersistent() : .default()
         super.init(nibName: nil, bundle: nil)
     }
@@ -89,7 +99,55 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
         toolbar.load(URLRequest(url: BrowserResources.toolbarURL))
         NotificationCenter.default.addObserver(self, selector: #selector(contentBlockerChanged),
                                                name: ContentBlocker.didChange, object: nil)
-        openTab(initialURL)
+        NotificationCenter.default.addObserver(self, selector: #selector(downloadsChanged),
+                                               name: DownloadManager.didChange, object: downloads)
+        if let restoring, !restoring.tabs.isEmpty {
+            restore(restoring)
+        } else {
+            openTab(initialURL)
+        }
+    }
+
+    private func restore(_ session: SessionWindow) {
+        for saved in session.tabs {
+            guard let url = URL(string: saved.url), acceptedPageURL(url) || url == startURL else { continue }
+            let tab = TabModel(url: url)
+            tab.title = saved.title
+            tab.zoom = min(3, max(0.5, saved.zoom))
+            // Restored tabs load only when selected.
+            tab.isSleeping = url != startURL
+            tab.skipRestoreHistory = true
+            tabs.append(tab)
+        }
+        guard !tabs.isEmpty else { openTab(initialURL); return }
+        select(tabs[min(max(0, session.active), tabs.count - 1)])
+    }
+
+    /// The tabs to bring back on the next launch. Incognito windows are never saved.
+    func sessionSnapshot() -> SessionWindow? {
+        guard !incognito else { return nil }
+        let restoredTabs = tabs.filter { isWebURL($0.url) || InternalPage(url: $0.url) != nil }
+        guard !restoredTabs.isEmpty else { return nil }
+        let index = restoredTabs.firstIndex { $0 === active } ?? 0
+        let saved = restoredTabs.map { SessionTab(url: $0.url.absoluteString, title: $0.title, zoom: $0.zoom) }
+        return SessionWindow(tabs: saved, active: index)
+    }
+
+    @objc private func downloadsChanged() {
+        let manager = downloads
+        let script = "window.updateDownloads?.(\(javascriptJSON(manager.rows())))"
+        for tab in tabs where tab.url == InternalPage.downloads.url {
+            guard let page = tab.webView, page.url == InternalPage.downloads.url else { continue }
+            page.evaluateJavaScript(script)
+        }
+        pushState()
+    }
+
+    func passwordsChanged() {
+        for tab in tabs where tab.url == InternalPage.passwords.url {
+            guard let page = tab.webView, page.url == InternalPage.passwords.url else { continue }
+            page.evaluateJavaScript("window.updatePasswords?.(\(javascriptJSON(resources.passwordRows())))")
+        }
     }
 
     @objc private func contentBlockerChanged() {
@@ -116,9 +174,11 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
         let height = min(bounds.height, Self.tabStripHeight + (bookmarksVisible ? 70 : 42))
         let onStartPage = (active?.url ?? startURL) == startURL
         let toolbarHeight = menuOpen || suggestionsOpen || onStartPage ? bounds.height : height
-        let contentFrame = NSRect(x: 0, y: 0, width: bounds.width, height: bounds.height - height)
+        let findHeight = findBar == nil ? 0 : FindBar.height
+        let contentFrame = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - height - findHeight))
         let toolbarFrame = NSRect(x: 0, y: bounds.height - toolbarHeight, width: bounds.width, height: toolbarHeight)
         if pageHost.frame != contentFrame { pageHost.frame = contentFrame }
+        findBar?.frame = NSRect(x: 0, y: contentFrame.maxY, width: bounds.width, height: findHeight)
         if toolbar.frame != toolbarFrame { toolbar.frame = toolbarFrame }
     }
 
@@ -136,7 +196,17 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
             handlers.add(handler, name: "bookmarks")
             handlers.add(handler, contentWorld: TabActivity.world, name: TabActivity.messageName)
             handlers.addUserScript(TabActivity.userScript)
+            handlers.add(handler, name: "library")
+            if !incognito {
+                handlers.add(passwordAutofill, contentWorld: PasswordAutofill.world, name: PasswordAutofill.messageName)
+                handlers.addUserScript(PasswordAutofill.userScript)
+            }
             if let rules = ContentBlocker.shared.activeRuleList { handlers.add(rules) }
+            // Right-click > Inspect Element, and ⌥⌘I.
+            let developerExtras = NSSelectorFromString("setDeveloperExtrasEnabled:")
+            if config.preferences.responds(to: developerExtras) {
+                config.preferences.setValue(true, forKey: "developerExtrasEnabled")
+            }
         }
 
         let page = WKWebView(frame: pageHost.bounds, configuration: config)
@@ -145,6 +215,7 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
         page.navigationDelegate = self
         page.uiDelegate = self
         page.pageZoom = tab.zoom
+        page.isInspectable = true
         tab.webView = page
         tab.observations = [
             page.observe(\.url, options: [.new]) { [weak self, weak tab] page, _ in
@@ -200,6 +271,7 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
         focusPending = false
         dismissOverlay()
         showActiveTab(focus: focus)
+        findBar?.page = tab.webView
     }
 
     private func showActiveTab(focus: Bool) {
@@ -230,7 +302,8 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
         }
         page.frame = pageHost.bounds
         if page.superview == nil { pageHost.addSubview(page) }
-        if !focus { view.window?.makeFirstResponder(page) }
+        findBar?.page = page
+        if !focus && findBar == nil { view.window?.makeFirstResponder(page) }
         pushState(focus: focus)
     }
 
@@ -247,7 +320,7 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
 
     private func maySleep(_ tab: TabModel, page: WKWebView) -> Bool {
         guard tab !== active, tab.webView === page, !tab.keepAwake,
-              page.url != nil, !page.isLoading, !tab.hasUserEdits, downloads.isEmpty,
+              page.url != nil, !page.isLoading, !tab.hasUserEdits, !downloads.hasActive,
               page.cameraCaptureState == .none, page.microphoneCaptureState == .none,
               page.fullscreenState == .notInFullscreen else { return false }
         // A popup may still need its opener for sign-in or postMessage after returning to the background.
@@ -473,6 +546,7 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
             "zoom": tab.zoom,
             "focusOmnibox": focusPending,
             "incognito": incognito,
+            "downloads": downloadIndicator(),
         ]
         if tabState != lastTabState {
             lastTabState = tabState
@@ -496,6 +570,74 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
         toolbar.evaluateJavaScript("window.__sf?.update(\(javascriptJSON(state)))")
     }
 
+    private func downloadIndicator() -> [String: Any] {
+        let manager = downloads
+        if let progress = manager.activeProgress { return ["show": true, "progress": progress] }
+        return ["show": !manager.items.isEmpty, "progress": -1]
+    }
+
+    private func handleLibrary(_ message: WKScriptMessage, page: InternalPage, body: [String: Any]) {
+        guard let action = body["action"] as? String else { return }
+        let id = body["id"] as? String ?? ""
+        switch (page, action) {
+        case (.downloads, "open"): downloads.open(id: id)
+        case (.downloads, "reveal"): downloads.reveal(id: id)
+        case (.downloads, "cancel"): downloads.cancel(id: id)
+        case (.downloads, "clear"): downloads.clearFinished()
+        case (.downloads, "folder"):
+            if let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first {
+                NSWorkspace.shared.open(folder)
+            }
+        case (.passwords, "reveal"), (.passwords, "copy"):
+            guard !incognito, let sender = message.webView, let window = view.window,
+                  window.attachedSheet == nil, !verifyingPassword else { return }
+            verifyingPassword = true
+            PasswordVault.shared.authenticate(reason: "Access a SwiftFox saved password") { [weak self, weak sender, weak window] ok in
+                guard let self else { return }
+                self.verifyingPassword = false
+                guard ok, let sender, self.isActivePage(sender), sender.url == InternalPage.passwords.url,
+                      let window, window.attachedSheet == nil,
+                      let saved = PasswordVault.shared.password(id: id) else { return }
+                if action == "copy" {
+                    let item = NSPasteboardItem()
+                    item.setString(saved.password, forType: .string)
+                    item.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
+                    item.setData(Data(), forType: .init("org.nspasteboard.TransientType"))
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.writeObjects([item])
+                    sender.evaluateJavaScript("window.passwordCopied?.(\(javascriptJSON(id)))")
+                } else {
+                    let alert = NSAlert()
+                    alert.messageText = "Password for \(saved.host)"
+                    alert.informativeText = saved.password
+                    alert.beginSheetModal(for: window)
+                }
+            }
+        case (.passwords, "unblock"):
+            guard !incognito else { return }
+            do {
+                try PasswordVault.shared.unblock(id)
+                appDelegate?.passwordsChanged()
+            } catch { showError("Could not update password settings.") }
+        case (.passwords, "delete"):
+            guard !incognito, let window = view.window, window.attachedSheet == nil,
+                  let saved = PasswordVault.shared.password(id: id) else { return }
+            let alert = NSAlert()
+            alert.messageText = "Delete the saved password for \(saved.host)?"
+            alert.informativeText = saved.username.isEmpty ? "" : saved.username
+            alert.addButton(withTitle: "Delete")
+            alert.addButton(withTitle: "Cancel")
+            alert.beginSheetModal(for: window) { [weak self] result in
+                guard result == .alertFirstButtonReturn else { return }
+                do {
+                    try PasswordVault.shared.remove(id: id)
+                    self?.appDelegate?.passwordsChanged()
+                } catch { self?.showError("Could not delete this password.") }
+            }
+        default: break
+        }
+    }
+
     fileprivate func receive(_ message: WKScriptMessage) {
         guard let sender = message.webView else { return }
         if message.name == TabActivity.messageName,
@@ -504,6 +646,15 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
             return
         }
         guard message.frameInfo.isMainFrame else { return }
+        if message.name == "library", active?.webView === sender,
+           let url = sender.url, let page = InternalPage(url: url), [.downloads, .passwords].contains(page),
+           message.frameInfo.request.url == page.url,
+           message.frameInfo.securityOrigin.protocol == "swiftfox",
+           message.frameInfo.securityOrigin.host == page.rawValue,
+           let body = message.body as? [String: Any] {
+            handleLibrary(message, page: page, body: body)
+            return
+        }
         if sender === toolbar, message.name == "toolbar",
            message.frameInfo.request.url == BrowserResources.toolbarURL,
            let data = message.body as? [String: Any], let command = data["cmd"] as? String {
@@ -626,6 +777,14 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
         case "incognito": appDelegate?.openWindow(incognito: true)
         case "history": show(.history)
         case "bookmarks": show(.bookmarks)
+        case "downloads": show(.downloads)
+        case "passwords":
+            if incognito { showError("Saved passwords are available in regular windows.") }
+            else { show(.passwords) }
+        case "find": showFindBar()
+        case "find_next": if findBar == nil { showFindBar() } else { findBar?.findNext() }
+        case "find_previous": if findBar == nil { showFindBar() } else { findBar?.findPrevious() }
+        case "devtools": showWebInspector()
         case "about": show(.about)
         case "toggle_bookmarks":
             bookmarksPinned.toggle()
@@ -644,6 +803,48 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
             }
         case "exit": NSApp.terminate(nil)
         default: break
+        }
+    }
+
+    private func showFindBar() {
+        guard let page = active?.webView else { return }
+        if findBar == nil {
+            let bar = FindBar(frame: .zero)
+            bar.onClose = { [weak self] in self?.hideFindBar() }
+            view.addSubview(bar)
+            findBar = bar
+            layoutBrowser()
+        }
+        findBar?.page = page
+        page.evaluateJavaScript("String(window.getSelection?.() ?? '').slice(0, 200)") { [weak self] result, _ in
+            let selection = (result as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            self?.findBar?.activate(with: selection?.contains("\n") == true ? nil : selection)
+        }
+    }
+
+    private func hideFindBar() {
+        findBar?.removeFromSuperview()
+        findBar = nil
+        layoutBrowser()
+        if let page = active?.webView {
+            // Clears WebKit's match highlight.
+            page.evaluateJavaScript("window.getSelection()?.removeAllRanges()")
+            view.window?.makeFirstResponder(page)
+        }
+    }
+
+    private func showWebInspector() {
+        guard let page = active?.webView, let url = page.url, isWebURL(url) else { return }
+        // WebKit has no public call for this yet; fall back to the context menu if it changes.
+        let selector = NSSelectorFromString("_showWebInspector")
+        if page.responds(to: NSSelectorFromString("_inspector")),
+           let inspector = page.value(forKey: "_inspector") as? NSObject,
+           inspector.responds(to: NSSelectorFromString("show")) {
+            inspector.perform(NSSelectorFromString("show"))
+        } else if page.responds(to: selector) {
+            page.perform(selector)
+        } else {
+            showError("Developer tools", detail: "Right-click the page and choose Inspect Element.")
         }
     }
 
@@ -857,36 +1058,57 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-        track(download)
+        downloads.track(download)
     }
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
-        track(download)
+        downloads.track(download)
     }
 
-    private func track(_ download: WKDownload) {
-        downloads.insert(download)
-        download.delegate = self
-    }
+    // MARK: File upload, camera and microphone
 
-    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
-                  completionHandler: @escaping (URL?) -> Void) {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = suggestedFilename
-        panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-        let complete: (NSApplication.ModalResponse) -> Void = { [weak self] result in
-            let destination = result == .OK ? panel.url : nil
-            if destination == nil { self?.downloads.remove(download) }
-            completionHandler(destination)
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.canChooseFiles = true
+        panel.resolvesAliases = true
+        let complete: (NSApplication.ModalResponse) -> Void = { result in
+            completionHandler(result == .OK ? panel.urls : nil)
         }
-        if let window = view.window, window.attachedSheet == nil { panel.beginSheetModal(for: window, completionHandler: complete) }
-        else { panel.begin(completionHandler: complete) }
+        if let window = view.window, window.attachedSheet == nil {
+            panel.beginSheetModal(for: window, completionHandler: complete)
+        } else {
+            panel.begin(completionHandler: complete)
+        }
     }
 
-    func downloadDidFinish(_ download: WKDownload) { downloads.remove(download) }
-
-    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-        downloads.remove(download)
-        showError("Download failed.", detail: error.localizedDescription)
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+                 decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        let host = origin.host
+        let key = "\(origin.protocol)://\(host):\(origin.port)|\(type.rawValue)"
+        if let decision = mediaDecisions[key] { decisionHandler(decision); return }
+        guard let window = view.window, window.attachedSheet == nil, webView === active?.webView else {
+            decisionHandler(.deny)
+            return
+        }
+        let what: String
+        switch type {
+        case .camera: what = "your camera"
+        case .microphone: what = "your microphone"
+        default: what = "your camera and microphone"
+        }
+        let alert = NSAlert()
+        alert.messageText = "Allow \(host) to use \(what)?"
+        alert.informativeText = "SwiftFox remembers your choice for this site until you quit the app."
+        alert.addButton(withTitle: "Allow")
+        alert.addButton(withTitle: "Block")
+        alert.beginSheetModal(for: window) { [weak self] result in
+            let decision: WKPermissionDecision = result == .alertFirstButtonReturn ? .grant : .deny
+            self?.mediaDecisions[key] = decision
+            decisionHandler(decision)
+        }
     }
 }

@@ -981,6 +981,8 @@ fn main_menu(owner: HWND, model: &Model, x: i32, y: i32) -> Option<Command> {
     menu.separator();
     menu.item(5, "History\tCtrl+H", none);
     menu.item(6, "Bookmarks\tCtrl+Shift+O", none);
+    menu.item(15, "Passwords", none);
+    menu.item(16, "Downloads\tCtrl+J", none);
     menu.separator();
     menu.item(7, "Zoom in\tCtrl++", flag(model.start_page, MF_GRAYED));
     menu.item(8, "Zoom out\tCtrl+-", flag(model.start_page, MF_GRAYED));
@@ -990,7 +992,17 @@ fn main_menu(owner: HWND, model: &Model, x: i32, y: i32) -> Option<Command> {
         flag(model.start_page || zoom == 100, MF_GRAYED),
     );
     menu.separator();
+    menu.item(
+        17,
+        "Find in page…\tCtrl+F",
+        flag(model.start_page, MF_GRAYED),
+    );
     menu.item(10, "Print…\tCtrl+P", flag(model.start_page, MF_GRAYED));
+    menu.item(
+        18,
+        "Developer tools\tF12",
+        flag(model.start_page, MF_GRAYED),
+    );
     menu.separator();
     if !model.incognito {
         menu.item(11, "Clear history…", none);
@@ -1018,6 +1030,10 @@ fn main_menu(owner: HWND, model: &Model, x: i32, y: i32) -> Option<Command> {
         12 => MenuAction::ToggleBookmarksBar,
         13 => MenuAction::About,
         14 => MenuAction::Exit,
+        15 => MenuAction::Passwords,
+        16 => MenuAction::Downloads,
+        17 => MenuAction::Find,
+        18 => MenuAction::DevTools,
         _ => return None,
     };
     Some(Command::Menu(action))

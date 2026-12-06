@@ -1,6 +1,16 @@
 # Changelog
 
-## 1.4.0 (unreleased)
+## 1.4.1
+
+### Added
+- A local encrypted password vault and password manager on macOS and Windows.
+  Fill requires selecting an account for the site. Showing or copying a password requires device authentication.
+- Find in page, a Downloads view, and a browser command to open website developer tools.
+- Restore regular browsing tabs after relaunch, with background pages loaded on demand.
+- macOS file upload picker and per-site prompts for camera and microphone access.
+  Windows uses the file picker and website permission prompts from WebView2.
+
+## 1.4.0
 
 First public release. macOS and Windows now live in one repository.
 

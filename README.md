@@ -20,8 +20,8 @@ No bundled Chromium, no Electron. Background tabs go to sleep, and ads and track
 
 ## Why
 
-A browser has two costs: the browser itself, and the websites you open. Chrome ships its own engine and
-keeps every tab alive. SwiftFox keeps the browser part tiny and stops paying for tabs you are not looking at.
+SwiftFox uses the web engine supplied by the operating system and reduces the overhead around it.
+Inactive tabs can sleep, and restored tabs load when selected.
 
 | | SwiftFox (macOS) | SwiftFox (Windows) |
 |---|---|---|
@@ -33,10 +33,9 @@ keeps every tab alive. SwiftFox keeps the browser part tiny and stops paying for
 
 ### What about the big "youtube.com" process?
 
-Like Safari and Chrome, the engine runs every website in its **own sandboxed process**, so a crashing or
-malicious page can't touch the browser. Activity Monitor lists that process under the site name, not under
-SwiftFox. The memory is used by the page itself: a YouTube watch page holds roughly 500 MB of JavaScript,
-video buffers and compiled code in **any** browser.
+WebKit renders websites in separate processes. Activity Monitor can label a WebKit process with the
+site's address. Compare the browser and its related processes together. Video quality, playback time,
+and the website itself can all change memory use.
 
 One run on an M4 Mac (macOS 15.8), same video, 90 seconds after opening:
 
@@ -57,8 +56,21 @@ See **[docs/MEMORY.md](docs/MEMORY.md)** for the full breakdown and how to measu
 - **Lazy tabs**: a new tab is a local page. No web process starts until you navigate.
 - **Ad & tracker blocking** (macOS): compiled once into WebKit's native rule engine, so it costs nothing per page.
   On an ad-heavy news site this cut the page's memory by ~28% in our test. Toggle it in **View → Block Ads & Trackers**.
-- **Incognito windows**: separate, non-persistent storage. Nothing is written to history.
-- **Local data only**: history and bookmarks live on your machine. No accounts, no sync, no telemetry.
+- **Sign-in sessions**: regular windows keep website cookies between launches. Each website controls
+  how long a sign-in lasts.
+- **Saved passwords**: SwiftFox asks before saving. Open **Passwords** from the browser menu to
+  show, copy, or delete a credential. Autofill requires choosing an account for the matching site.
+  The local vault uses AES-GCM with a Keychain key on macOS and Windows DPAPI on Windows.
+  Showing or copying a password requires macOS device authentication or Windows Hello.
+- **Find, uploads, and downloads**: search the current page, choose files to upload, and open
+  **Downloads** to see progress and history.
+- **Camera and microphone**: websites request access through the browser and operating system.
+- **Session restore**: regular tabs reopen after restarting SwiftFox. Background tabs load on selection.
+- **Developer tools**: inspect a website from the browser menu or its context menu.
+- **Incognito windows**: separate browsing storage. Private history and tabs are excluded from the
+  saved session, and the SwiftFox password vault is disabled.
+- **Local browser data**: SwiftFox stores browsing history, bookmarks, and saved passwords on your device.
+  SwiftFox has no account service, sync, or telemetry.
 - **Update check**: one request to GitHub Releases at most once a day. Nothing runs in the background.
 
 ## Download
@@ -92,6 +104,9 @@ Get the latest build from **[Releases](https://github.com/tuancris/swiftfox-brow
 | `⌘⇧N` | `Ctrl+Shift+N` | New incognito window |
 | `⌘⇧B` | `Ctrl+Shift+B` | Toggle bookmarks bar |
 | `⌘Y` | `Ctrl+H` | History |
+| `⌘F` | `Ctrl+F` | Find in page |
+| `⌘⌥L` | `Ctrl+J` | Downloads |
+| `⌘⌥I` | `Ctrl+Shift+I` / `F12` | Developer tools |
 | `⌘=` / `⌘-` / `⌘0` | | Zoom in / out / reset |
 
 ## Build from source

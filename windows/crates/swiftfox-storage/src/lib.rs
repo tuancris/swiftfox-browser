@@ -7,7 +7,11 @@ use std::fs::{self, File, OpenOptions};
 use std::path::PathBuf;
 use uuid::Uuid;
 
-fn data_dir() -> PathBuf {
+pub mod passwords;
+pub mod session;
+
+/// `%LOCALAPPDATA%\SwiftFox`: every SwiftFox file lives here, on this PC only.
+pub fn data_dir() -> PathBuf {
     let mut path = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
     path.push("SwiftFox");
     let _ = fs::create_dir_all(&path);
@@ -373,7 +377,7 @@ fn read_json<T: for<'de> Deserialize<'de>>(path: &PathBuf) -> Option<T> {
     serde_json::from_str(&data).ok()
 }
 
-fn lock_for(path: &std::path::Path) -> std::io::Result<File> {
+pub(crate) fn lock_for(path: &std::path::Path) -> std::io::Result<File> {
     let lock = OpenOptions::new()
         .read(true)
         .write(true)
@@ -384,7 +388,7 @@ fn lock_for(path: &std::path::Path) -> std::io::Result<File> {
     Ok(lock)
 }
 
-fn write_json<T: Serialize>(path: &PathBuf, value: &T) -> std::io::Result<()> {
+pub(crate) fn write_json<T: Serialize>(path: &PathBuf, value: &T) -> std::io::Result<()> {
     let temporary = path.with_extension(format!("{}.tmp", Uuid::new_v4()));
     let result = (|| {
         let file = File::create(&temporary)?;
