@@ -44,6 +44,8 @@ pub enum MenuAction {
     Downloads,
     Find,
     DevTools,
+    CopyPageLink,
+    SleepBackgroundTabs,
     Print,
     ClearHistory,
     ToggleBookmarksBar,

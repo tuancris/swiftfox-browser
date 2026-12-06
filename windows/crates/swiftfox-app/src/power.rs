@@ -47,13 +47,13 @@ pub enum SleepPolicy {
 
 impl SleepPolicy {
     pub fn eligible(&self, index: usize, idle: Duration) -> bool {
-        let (warm, seconds) = match self {
-            Self::Normal => (1, 180),
-            Self::EnergySaver => (1, 120),
-            Self::LowMemory => (0, 15),
+        let seconds = match self {
+            Self::Normal => 180,
+            Self::EnergySaver => 120,
+            Self::LowMemory => 15,
         };
         let limit = if index >= 8 { seconds.min(90) } else { seconds };
-        index >= warm && idle >= Duration::from_secs(limit)
+        idle >= Duration::from_secs(limit)
     }
 }
 
@@ -63,11 +63,11 @@ mod tests {
 
     #[test]
     fn matches_mac_background_tab_thresholds() {
-        assert!(!SleepPolicy::Normal.eligible(0, Duration::from_secs(500)));
+        assert!(SleepPolicy::Normal.eligible(0, Duration::from_secs(180)));
         assert!(!SleepPolicy::Normal.eligible(1, Duration::from_secs(179)));
         assert!(SleepPolicy::Normal.eligible(1, Duration::from_secs(180)));
         assert!(SleepPolicy::Normal.eligible(8, Duration::from_secs(90)));
-        assert!(SleepPolicy::EnergySaver.eligible(1, Duration::from_secs(120)));
+        assert!(SleepPolicy::EnergySaver.eligible(0, Duration::from_secs(120)));
         assert!(SleepPolicy::LowMemory.eligible(0, Duration::from_secs(15)));
     }
 }

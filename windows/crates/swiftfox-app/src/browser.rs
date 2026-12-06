@@ -293,7 +293,7 @@ impl Browser {
                     let id = self.insert_tab(tab.url, load, self.order.len(), 1.0);
                     if let Some(surface) = self.tabs.get_mut(&id) {
                         surface.tab.title = tab.title;
-                        surface.skip_restore_history = true;
+                        surface.skip_restore_history = surface.tab.url != START_PAGE;
                     }
                     if index == saved.active {
                         selected = Some(id);
@@ -643,6 +643,11 @@ impl Browser {
             Hotkey::FindPrevious => self.find_step(true),
             Hotkey::Downloads => self.handle_menu(MenuAction::Downloads, control_flow),
             Hotkey::DevTools => self.handle_menu(MenuAction::DevTools, control_flow),
+            Hotkey::CopyPageLink => self.handle_menu(MenuAction::CopyPageLink, control_flow),
+            Hotkey::Print => self.handle_menu(MenuAction::Print, control_flow),
+            Hotkey::ZoomIn => self.change_zoom(0.1),
+            Hotkey::ZoomOut => self.change_zoom(-0.1),
+            Hotkey::ZoomReset => self.set_zoom(1.0),
         }
     }
 
@@ -722,9 +727,29 @@ impl Browser {
             MenuAction::Passwords => self.show_passwords_page(),
             MenuAction::Find => self.open_find(),
             MenuAction::Downloads => self.open_downloads(),
-            MenuAction::DevTools if self.active_url() != PASSWORDS_PAGE => {
-                if let Some(core) = self.active_page().and_then(webview_core) {
-                    let _ = unsafe { core.OpenDevToolsWindow() };
+            MenuAction::DevTools => {
+                if self.active_url() == PASSWORDS_PAGE {
+                    self.toolbar
+                        .alert("Developer tools are unavailable on the Passwords page.");
+                } else if let Some(core) = self.active_page().and_then(webview_core) {
+                    if unsafe { core.OpenDevToolsWindow() }.is_err() {
+                        self.toolbar.alert("Could not open developer tools.");
+                    }
+                } else {
+                    self.toolbar.alert("Open a page to use developer tools.");
+                }
+            }
+            MenuAction::CopyPageLink => {
+                let url = self.active_url();
+                if valid_web_url(&url)
+                    && !passwords::copy_to_clipboard(frame::hwnd(self.window()), &url)
+                {
+                    self.toolbar.alert("Could not copy the page link.");
+                }
+            }
+            MenuAction::SleepBackgroundTabs => {
+                for id in self.order.clone() {
+                    self.check_sleep(id);
                 }
             }
             MenuAction::Print => {
@@ -758,7 +783,6 @@ impl Browser {
                 self.apply_layout();
                 self.push_chrome_state();
             }
-            MenuAction::DevTools => {}
             MenuAction::About => self.new_tab(Some("about:swiftfox".to_string())),
             MenuAction::Exit => self.close_window(control_flow),
         }
@@ -1068,14 +1092,13 @@ impl Browser {
         let mut background: Vec<_> = self
             .tabs
             .iter()
+            .filter(|(_, tab)| !tab.sleeping && !tab.keep_awake)
             .filter_map(|(id, tab)| Some((*id, tab.left_at?)))
             .collect();
         background.sort_unstable_by_key(|(_, left)| std::cmp::Reverse(*left));
         let policy = self.system_sleep.policy();
-        let mut pending = false;
+        let pending = !background.is_empty();
         for (index, (id, left)) in background.into_iter().enumerate() {
-            let tab = &self.tabs[&id];
-            pending |= !tab.sleeping && !tab.keep_awake;
             if policy.eligible(index, now.saturating_duration_since(left)) {
                 self.check_sleep(id);
             }

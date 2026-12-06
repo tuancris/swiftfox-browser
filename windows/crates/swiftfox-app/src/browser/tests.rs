@@ -292,7 +292,7 @@ fn private_toolbar_navigation_resize_and_background_suspend() {
                         assert_eq!(copied.zoom, 1.2);
                         assert!(copied.webview.is_none());
                         browser.select_tab(first);
-                        browser.check_sleep(previous);
+                        command(browser, Command::Menu(MenuAction::SleepBackgroundTabs), flow);
                         *second = Some(previous);
                         *step = Step::Suspend;
                     },

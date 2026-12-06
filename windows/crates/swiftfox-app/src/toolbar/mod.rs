@@ -997,6 +997,11 @@ fn main_menu(owner: HWND, model: &Model, x: i32, y: i32) -> Option<Command> {
         "Find in page…\tCtrl+F",
         flag(model.start_page, MF_GRAYED),
     );
+    menu.item(
+        19,
+        "Copy page link\tCtrl+Shift+C",
+        flag(!model.can_bookmark, MF_GRAYED),
+    );
     menu.item(10, "Print…\tCtrl+P", flag(model.start_page, MF_GRAYED));
     menu.item(
         18,
@@ -1004,6 +1009,7 @@ fn main_menu(owner: HWND, model: &Model, x: i32, y: i32) -> Option<Command> {
         flag(model.start_page, MF_GRAYED),
     );
     menu.separator();
+    menu.item(20, "Sleep background tabs", none);
     if !model.incognito {
         menu.item(11, "Clear history…", none);
     }
@@ -1034,6 +1040,8 @@ fn main_menu(owner: HWND, model: &Model, x: i32, y: i32) -> Option<Command> {
         16 => MenuAction::Downloads,
         17 => MenuAction::Find,
         18 => MenuAction::DevTools,
+        19 => MenuAction::CopyPageLink,
+        20 => MenuAction::SleepBackgroundTabs,
         _ => return None,
     };
     Some(Command::Menu(action))

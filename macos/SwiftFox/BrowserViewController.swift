@@ -109,24 +109,27 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
     }
 
     private func restore(_ session: SessionWindow) {
-        for saved in session.tabs {
+        var selected: TabModel?
+        for (index, saved) in session.tabs.enumerated() {
             guard let url = URL(string: saved.url), acceptedPageURL(url) || url == startURL else { continue }
             let tab = TabModel(url: url)
             tab.title = saved.title
             tab.zoom = min(3, max(0.5, saved.zoom))
             // Restored tabs load only when selected.
             tab.isSleeping = url != startURL
-            tab.skipRestoreHistory = true
+            tab.skipRestoreHistory = tab.isSleeping
             tabs.append(tab)
+            if index == session.active { selected = tab }
         }
-        guard !tabs.isEmpty else { openTab(initialURL); return }
-        select(tabs[min(max(0, session.active), tabs.count - 1)])
+        guard let first = tabs.first else { openTab(initialURL); return }
+        let tab = selected ?? first
+        select(tab, focus: tab.url == startURL)
     }
 
     /// The tabs to bring back on the next launch. Incognito windows are never saved.
     func sessionSnapshot() -> SessionWindow? {
         guard !incognito else { return nil }
-        let restoredTabs = tabs.filter { isWebURL($0.url) || InternalPage(url: $0.url) != nil }
+        let restoredTabs = tabs.filter { $0.url == startURL || isWebURL($0.url) || InternalPage(url: $0.url) != nil }
         guard !restoredTabs.isEmpty else { return nil }
         let index = restoredTabs.firstIndex { $0 === active } ?? 0
         let saved = restoredTabs.map { SessionTab(url: $0.url.absoluteString, title: $0.title, zoom: $0.zoom) }
@@ -134,11 +137,10 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
     }
 
     @objc private func downloadsChanged() {
-        let manager = downloads
-        let script = "window.updateDownloads?.(\(javascriptJSON(manager.rows())))"
-        for tab in tabs where tab.url == InternalPage.downloads.url {
-            guard let page = tab.webView, page.url == InternalPage.downloads.url else { continue }
-            page.evaluateJavaScript(script)
+        let pages = tabs.compactMap(\.webView).filter { $0.url == InternalPage.downloads.url }
+        if !pages.isEmpty {
+            let script = "window.updateDownloads?.(\(javascriptJSON(downloads.rows())))"
+            for page in pages { page.evaluateJavaScript(script) }
         }
         pushState()
     }
@@ -312,7 +314,7 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
         let now = ProcessInfo.processInfo.systemUptime
         let background = tabs.filter { $0 !== active && $0.webView != nil }
             .sorted { $0.lastActive > $1.lastActive }
-        for (index, tab) in background.enumerated() where index >= trigger.warmTabs {
+        for (index, tab) in background.enumerated() {
             // Keep a shorter grace period for older tabs once a window has many live pages.
             let idleSeconds = index >= 8 ? min(90, trigger.idleSeconds) : trigger.idleSeconds
             if now - tab.lastActive >= idleSeconds { checkSleep(tab) }
@@ -776,6 +778,11 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
         case "find_next": if findBar == nil { showFindBar() } else { findBar?.findNext() }
         case "find_previous": if findBar == nil { showFindBar() } else { findBar?.findPrevious() }
         case "devtools": showWebInspector()
+        case "sleep_background_tabs": sleepBackgroundTabs(.manual)
+        case "copy_page_link":
+            guard let url = active?.url, isWebURL(url) else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(url.absoluteString, forType: .string)
         case "about": show(.about)
         case "toggle_bookmarks":
             bookmarksPinned.toggle()

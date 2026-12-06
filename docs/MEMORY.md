@@ -1,78 +1,30 @@
-# Memory: what SwiftFox controls and what it doesn't
+# Measuring SwiftFox memory
 
-## Why Activity Monitor shows a separate "youtube.com" process
+On macOS, Activity Monitor can list SwiftFox, Web Content, Graphics and Media, and Networking separately. A page process may appear under its website's address. The SwiftFox row covers the app process. The app and its WebKit helpers are all relevant when comparing browsers.
 
-SwiftFox is a native shell around the system web engine. On macOS that engine is WebKit, and WebKit
-splits a browser into several processes:
+## macOS 1.4.4 test
 
-| Process (Activity Monitor name) | What it is |
-|---|---|
-| `SwiftFox` | The app: windows, tabs, menus, history, bookmarks |
-| `SwiftFox Graphics and Media` | WebKit's GPU process: compositing, video decoding |
-| `com.apple.WebKit.Networking` | Shared network stack, cookies, cache |
-| `https://www.youtube.com` (one per site) | **The web page**: its JavaScript, DOM, images and video buffers |
-| a small `WebContent` process | SwiftFox's own toolbar UI, plus one spare process WebKit keeps warm |
+Apple M4, 16 GB, macOS 15.8.3. Each build opened the same local test page, which held a 128 MiB JavaScript buffer. A single blank New Tab was selected and the test page was left in the background for about four minutes. This was one run per build.
 
-Each website runs in its own sandboxed process so a crash or an exploit in a page can't reach the browser.
-Safari does exactly the same thing, and Chrome does it too (the `Google Chrome Helper (Renderer)` rows).
-**The real memory of a browser is the sum of all of these processes**, for any browser.
+| Build | SwiftFox app process | WebKit web content, graphics and networking | App + WebKit subtotal |
+|---|---:|---:|---:|
+| 1.4.3 | ~20 MB | ~184 MB including the background page | ~204 MB |
+| 1.4.4 | ~20 MB | ~46 MB after the background page exited | ~66 MB |
 
-## Where a YouTube tab's memory goes
+The figures are rounded physical footprint readings from macOS `top`, cross-checked against the Memory tab in Activity Monitor while the page was loaded. The subtotal covers the SwiftFox app and its attributed WebKit processes. AppKit services such as the window theme service are outside this subtotal. The test page process itself was about 139 MB in Activity Monitor before it exited.
 
-`footprint -p <pid>` on the YouTube page process (macOS 15.8, M4, ~10 minutes of playback):
+An active page stays loaded. Video pages can be much larger because they also hold scripts, images, video buffers, and graphical resources. The local fixture measures background-tab sleep and its result does not predict how much RAM a particular site will need in the foreground.
 
-| Category | Size | Meaning |
-|---|---|---|
-| WebKit malloc | 514 MB | YouTube's JavaScript heap and page data |
-| media | 74 MB | video buffers |
-| JS JIT generated code | 69 MB | YouTube's compiled JavaScript |
-| graphics | 34 MB | decoded images, layers |
-| **total** | **736 MB** | |
+## When tabs sleep
 
-None of this is browser overhead. YouTube's web app is large, and a browser can't make a page smaller
-than the page's own code and data. A 100 MB total for a YouTube tab isn't possible in any browser today.
+- Normal mode waits about three minutes. Low Power Mode on macOS and Energy Saver on Windows wait about two minutes. Periodic scans can add a short delay.
+- **Sleep background tabs** tries eligible background tabs immediately. **Keep tab awake**, in a tab's context menu, opts that tab out.
+- The active tab, active media, downloads, and unsaved form edits can prevent sleep. Memory pressure can shorten the idle period.
+- macOS releases the WebKit view and restores its navigation state when it wakes. WebKit can retain a renderer briefly after a tab sleeps. Windows suspends eligible WebView2 views and asks the runtime to reduce their memory use.
 
-## Measured: SwiftFox vs Safari (same engine)
+## Repeat a measurement
 
-Same video (`aqz-KE-bpKQ`), fresh launch, measured 90 s after opening. One run each, so treat ±10% as noise.
-
-| | SwiftFox 1.4 | Safari 18.6 |
-|---|---|---|
-| YouTube page process | 529–544 MB | 653 MB |
-| App process | 22–25 MB | 32 MB (+ ~10 Safari helper processes) |
-| GPU + Networking | ~55 MB | not measured |
-
-Ad and tracker blocking on an ad-heavy page (cnn.com, 45 s after opening):
-
-| | Blocking off | Blocking on |
-|---|---|---|
-| Page process | 350 MB | **252 MB** |
-| Networking | 38 MB | 23 MB |
-
-On YouTube, blocking made no measurable difference: YouTube serves most of its ads from its own servers.
-
-## What SwiftFox does about memory
-
-1. **Small shell.** The app is ~0.5 MB and uses ~25 MB, with no bundled engine.
-2. **Lazy tabs.** A new tab is a local page; no page process exists until you navigate.
-3. **Tab sleep.** On macOS a background tab's web view is destroyed and its back/forward state saved, which
-   frees the whole page process. It reloads when you return. Defaults:
-   - normal: keep 1 recent background tab, unload others after 3 minutes
-   - Low Power Mode: keep 1, unload after 2 minutes
-   - memory pressure warning: keep none, unload after 15 seconds; critical: immediately
-
-   Tabs that are playing media, using the camera or microphone, in fullscreen, downloading, holding
-   unsaved form input, or marked **Keep tab awake** are never unloaded.
-   On Windows, background tabs are suspended with WebView2's `TrySuspend` and a low memory target.
-4. **Content blocking** with WebKit's compiled rule lists (macOS).
-
-## Measure it yourself (macOS)
-
-```bash
-# list SwiftFox's helper processes and their real memory (same number Activity Monitor shows)
-for p in $(pgrep -f 'WebKit.WebContent|WebKit.GPU|WebKit.Networking|MacOS/SwiftFox$'); do
-  footprint -p $p | sed -n 2p
-done
-```
-Note: helper processes of every WebKit app (Safari, Mail, …) share these names; the list above
-includes them all, so quit other WebKit apps first for a clean number.
+1. Quit SwiftFox and any other apps using WebKit that can be closed for the test. Relaunch SwiftFox with one test window.
+2. Open **Activity Monitor → Memory**. Record the SwiftFox row and its Web Content, Graphics and Media, and Networking rows by PID. Process names alone can match helpers from other apps.
+3. Compare identical workloads at the same point. For video, use the same URL, video quality, and elapsed playback time. For tab sleep, select a blank tab, wait for the sleep indicator, and give WebKit time to exit its cached process.
+4. Use `footprint -p PID` or `top -l 1 -pid PID -stats pid,command,mem` if you want a repeatable command-line reading for a known process.

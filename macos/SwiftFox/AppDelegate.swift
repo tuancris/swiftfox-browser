@@ -273,6 +273,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         command(file, "Close Tab", "close_tab", "w")
         command(file, "Reopen Closed Tab", "reopen_tab", "t", modifiers: [.command, .shift])
         command(file, "Print…", "print", "p")
+        command(file, "Copy Page Link", "copy_page_link", "c", modifiers: [.command, .shift])
         file.addItem(.separator())
         command(file, "Find…", "find", "f")
         command(file, "Find Next", "find_next", "g")
@@ -295,6 +296,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         command(view, "Actual Size", "zoom_reset", "0")
         view.addItem(.separator())
         command(view, "Developer Tools", "devtools", "i", modifiers: [.command, .option])
+        command(view, "Sleep Background Tabs", "sleep_background_tabs")
         view.addItem(.separator())
         command(view, "Block Ads & Trackers", "toggle_blocker")
         view.items.last?.state = ContentBlocker.shared.isEnabled ? .on : .off

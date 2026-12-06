@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.4.4
+
+### Added
+- macOS and Windows: Copy Page Link and Sleep Background Tabs in the browser menu.
+
+### Changed
+- The last eligible background tab can now sleep automatically.
+- macOS: Retain the selected New Tab page on restart and defer loading previously opened sites.
+- macOS: Skip building download-list updates when no Downloads view is open.
+
+### Fixed
+- macOS: Create the Downloads folder if it is missing.
+- Windows: Wire up the advertised print and zoom shortcuts.
+- Windows: Explain when Developer Tools needs a page or is unavailable.
+
 ## 1.4.3
 
 - macOS: SwiftFox downloads and installs signed updates from the in-app update prompt.

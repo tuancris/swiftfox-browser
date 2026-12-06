@@ -92,24 +92,17 @@ final class TabModel {
 }
 
 enum TabSleepTrigger {
-    case idle, lowPower, warning, critical
+    case idle, lowPower, warning, critical, manual
 
     var idleSeconds: TimeInterval {
         switch self {
         case .idle: return 180
         case .lowPower: return 120
         case .warning: return 15
-        case .critical: return 0
+        case .critical, .manual: return 0
         }
     }
 
-    var warmTabs: Int {
-        switch self {
-        case .idle: return 1
-        case .lowPower: return 1
-        case .warning, .critical: return 0
-        }
-    }
 }
 
 struct ClosedTab {

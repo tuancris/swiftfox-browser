@@ -22,6 +22,11 @@ pub enum Hotkey {
     FindPrevious,
     Downloads,
     DevTools,
+    CopyPageLink,
+    Print,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
 }
 
 const VK_TAB: u32 = 0x09;
@@ -45,15 +50,19 @@ pub fn from_key(vkey: u32, ctrl: bool, shift: bool, alt: bool) -> Option<Hotkey>
     }
     if ctrl && !alt && !shift {
         return match vkey {
-            0x54 => Some(Hotkey::NewTab),         // T
-            0x4E => Some(Hotkey::NewWindow),      // N
-            0x57 => Some(Hotkey::CloseTab),       // W
-            0x4C => Some(Hotkey::FocusOmnibox),   // L
-            0x52 => Some(Hotkey::Reload),         // R
-            0x59 | 0x48 => Some(Hotkey::History), // Y, H
-            0x46 => Some(Hotkey::Find),           // F
-            0x47 => Some(Hotkey::FindNext),       // G
-            0x4A => Some(Hotkey::Downloads),      // J
+            0x54 => Some(Hotkey::NewTab),           // T
+            0x4E => Some(Hotkey::NewWindow),        // N
+            0x57 => Some(Hotkey::CloseTab),         // W
+            0x4C => Some(Hotkey::FocusOmnibox),     // L
+            0x52 => Some(Hotkey::Reload),           // R
+            0x59 | 0x48 => Some(Hotkey::History),   // Y, H
+            0x46 => Some(Hotkey::Find),             // F
+            0x47 => Some(Hotkey::FindNext),         // G
+            0x4A => Some(Hotkey::Downloads),        // J
+            0x50 => Some(Hotkey::Print),            // P
+            0xBB | 0x6B => Some(Hotkey::ZoomIn),    // Equals, numpad plus
+            0xBD | 0x6D => Some(Hotkey::ZoomOut),   // Minus, numpad minus
+            0x30 | 0x60 => Some(Hotkey::ZoomReset), // 0, numpad 0
             VK_PRIOR => Some(Hotkey::PrevTab),
             VK_NEXT => Some(Hotkey::NextTab),
             _ => None,
@@ -66,6 +75,8 @@ pub fn from_key(vkey: u32, ctrl: bool, shift: bool, alt: bool) -> Option<Hotkey>
             0x42 => Some(Hotkey::ToggleBookmarks), // B
             0x4F => Some(Hotkey::Bookmarks),       // O
             0x49 => Some(Hotkey::DevTools),        // I
+            0x43 => Some(Hotkey::CopyPageLink),    // C
+            0xBB => Some(Hotkey::ZoomIn),          // Plus
             0x47 => Some(Hotkey::FindPrevious),    // G
             _ => None,
         };
@@ -118,6 +129,14 @@ mod tests {
             Some(Hotkey::DevTools)
         );
         assert_eq!(from_key(0x49, true, true, false), Some(Hotkey::DevTools));
+        assert_eq!(
+            from_key(0x43, true, true, false),
+            Some(Hotkey::CopyPageLink)
+        );
+        assert_eq!(from_key(0x50, true, false, false), Some(Hotkey::Print));
+        assert_eq!(from_key(0xBB, true, true, false), Some(Hotkey::ZoomIn));
+        assert_eq!(from_key(0x6D, true, false, false), Some(Hotkey::ZoomOut));
+        assert_eq!(from_key(0x30, true, false, false), Some(Hotkey::ZoomReset));
     }
 
     #[test]

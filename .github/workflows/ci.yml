@@ -26,6 +26,11 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+      - name: Exercise the native toolbar and WebView2
+        shell: pwsh
+        run: |
+          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP ("swiftfox-test-" + [guid]::NewGuid())
+          cargo test --locked -p swiftfox private_toolbar_navigation_resize_and_background_suspend -- --ignored
       - run: cargo build --release --locked -p swiftfox
 
   shared-crates:

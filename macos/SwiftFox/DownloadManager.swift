@@ -127,6 +127,15 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
         guard let item = byDownload[ObjectIdentifier(download)] else { completionHandler(nil); return }
         let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        } catch {
+            item.filename = suggestedFilename
+            item.error = error.localizedDescription
+            finish(item, state: .failed)
+            completionHandler(nil)
+            return
+        }
         let reserved = Set(items.compactMap { $0.state == .running ? $0.destination : nil })
         let destination = Self.uniqueDestination(in: folder, for: suggestedFilename, reserved: reserved)
         item.filename = destination.lastPathComponent
