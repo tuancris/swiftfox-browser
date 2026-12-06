@@ -10,6 +10,7 @@ pub enum Hotkey {
     ReopenTab,
     NextTab,
     PrevTab,
+    SelectTab(u8),
     FocusOmnibox,
     Reload,
     Back,
@@ -50,6 +51,8 @@ pub fn from_key(vkey: u32, ctrl: bool, shift: bool, alt: bool) -> Option<Hotkey>
     }
     if ctrl && !alt && !shift {
         return match vkey {
+            0x31..=0x39 => Some(Hotkey::SelectTab((vkey - 0x30) as u8)),
+            0x61..=0x69 => Some(Hotkey::SelectTab((vkey - 0x60) as u8)),
             0x54 => Some(Hotkey::NewTab),           // T
             0x4E => Some(Hotkey::NewWindow),        // N
             0x57 => Some(Hotkey::CloseTab),         // W
@@ -113,6 +116,15 @@ mod tests {
         assert_eq!(from_key(0x54, true, false, false), Some(Hotkey::NewTab));
         assert_eq!(from_key(0x54, true, true, false), Some(Hotkey::ReopenTab));
         assert_eq!(from_key(VK_TAB, true, true, false), Some(Hotkey::PrevTab));
+        assert_eq!(
+            from_key(0x31, true, false, false),
+            Some(Hotkey::SelectTab(1))
+        );
+        assert_eq!(
+            from_key(0x69, true, false, false),
+            Some(Hotkey::SelectTab(9))
+        );
+        assert_eq!(from_key(0x31, true, true, false), None);
         assert_eq!(from_key(VK_LEFT, false, false, true), Some(Hotkey::Back));
         assert_eq!(
             from_key(VK_F6, false, false, false),

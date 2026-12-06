@@ -204,6 +204,8 @@ pub struct Browser {
     /// Chrome-like: bookmarks bar auto-shows on New Tab only.
     /// When true (Ctrl+Shift+B), force-show on every page.
     bookmarks_pinned: bool,
+    toolbar_bookmarks: Rc<[(String, String)]>,
+    toolbar_bookmark_revision: Option<u64>,
     applied_toolbar: Option<(u32, u32)>,
     applied_content: Option<(Uuid, u32, u32, u32)>,
     incognito: bool,
@@ -260,6 +262,8 @@ impl Browser {
             suggestions: None,
             suggestion_request: 0,
             bookmarks_pinned: false,
+            toolbar_bookmarks: Rc::from([]),
+            toolbar_bookmark_revision: None,
             applied_toolbar: None,
             applied_content: None,
             incognito,
@@ -631,6 +635,16 @@ impl Browser {
             Hotkey::ReopenTab => self.reopen_tab(),
             Hotkey::NextTab => self.cycle_tab(1),
             Hotkey::PrevTab => self.cycle_tab(-1),
+            Hotkey::SelectTab(number) => {
+                let target = if number == 9 {
+                    self.order.last()
+                } else {
+                    self.order.get(usize::from(number.saturating_sub(1)))
+                };
+                if let Some(id) = target.copied() {
+                    self.select_tab(id);
+                }
+            }
             Hotkey::FocusOmnibox => self.focus_omnibox(),
             Hotkey::Reload => self.reload_active(),
             Hotkey::Back => self.go_back(),
@@ -739,10 +753,15 @@ impl Browser {
                     self.toolbar.alert("Open a page to use developer tools.");
                 }
             }
-            MenuAction::CopyPageLink => {
+            MenuAction::CopyPageLink | MenuAction::CopyCleanLink => {
                 let url = self.active_url();
+                let link = if action == MenuAction::CopyCleanLink {
+                    swiftfox_core::search::clean_page_link(&url)
+                } else {
+                    std::borrow::Cow::Borrowed(url.as_str())
+                };
                 if valid_web_url(&url)
-                    && !passwords::copy_to_clipboard(frame::hwnd(self.window()), &url)
+                    && !passwords::copy_to_clipboard(frame::hwnd(self.window()), &link)
                 {
                     self.toolbar.alert("Could not copy the page link.");
                 }
@@ -1892,6 +1911,17 @@ impl Browser {
             .map(history_availability)
             .unwrap_or_default();
         let url = active.map(|s| s.tab.url.clone()).unwrap_or_default();
+        let (_, bookmark_revision) = self.store.revisions();
+        if self.toolbar_bookmark_revision != Some(bookmark_revision) {
+            self.toolbar_bookmarks = self
+                .store
+                .bookmarks()
+                .iter()
+                .filter(|bookmark| valid_web_url(&bookmark.url))
+                .map(|bookmark| (bookmark.title.clone(), bookmark.url.clone()))
+                .collect();
+            self.toolbar_bookmark_revision = Some(bookmark_revision);
+        }
         let model = Model {
             tabs,
             active: self.active,
@@ -1901,13 +1931,7 @@ impl Browser {
             can_forward,
             can_bookmark: valid_web_url(&url),
             bookmarked: self.store.is_bookmarked(&url),
-            bookmarks: self
-                .store
-                .bookmarks()
-                .iter()
-                .filter(|bookmark| valid_web_url(&bookmark.url))
-                .map(|bookmark| (bookmark.title.clone(), bookmark.url.clone()))
-                .collect(),
+            bookmarks: Rc::clone(&self.toolbar_bookmarks),
             bookmarks_visible: self.bookmarks_bar_visible(),
             bookmarks_pinned: self.bookmarks_pinned,
             incognito: self.incognito,

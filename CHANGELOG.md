@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.4.5
+
+### Added
+
+- Jump directly to tabs 1–8 with Command or Ctrl and the number. Use 9 for the last tab.
+- Copy Clean Link removes common campaign query parameters from a page link.
+
+### Changed
+
+- Older background tabs can sleep after one minute once at least three background pages are open.
+- The Windows toolbar reuses its bookmark list across updates until bookmarks change.
+
 ## 1.4.4
 
 ### Added

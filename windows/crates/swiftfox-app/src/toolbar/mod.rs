@@ -1002,6 +1002,7 @@ fn main_menu(owner: HWND, model: &Model, x: i32, y: i32) -> Option<Command> {
         "Copy page link\tCtrl+Shift+C",
         flag(!model.can_bookmark, MF_GRAYED),
     );
+    menu.item(21, "Copy clean link", flag(!model.can_bookmark, MF_GRAYED));
     menu.item(10, "Print…\tCtrl+P", flag(model.start_page, MF_GRAYED));
     menu.item(
         18,
@@ -1042,6 +1043,7 @@ fn main_menu(owner: HWND, model: &Model, x: i32, y: i32) -> Option<Command> {
         18 => MenuAction::DevTools,
         19 => MenuAction::CopyPageLink,
         20 => MenuAction::SleepBackgroundTabs,
+        21 => MenuAction::CopyCleanLink,
         _ => return None,
     };
     Some(Command::Menu(action))

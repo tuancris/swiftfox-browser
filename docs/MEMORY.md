@@ -17,7 +17,7 @@ An active page stays loaded. A separate 1.4.4 test played the Blender Foundation
 
 ## When tabs sleep
 
-- Normal mode waits about three minutes. Low Power Mode on macOS and Energy Saver on Windows wait about two minutes. Periodic scans can add a short delay.
+- Starting in 1.4.5, older background pages are eligible after one minute. The two most recently used background pages wait three minutes in normal mode or two minutes in Low Power Mode or Energy Saver. Periodic scans can add up to about 30 seconds under typical conditions.
 - **Sleep background tabs** tries eligible background tabs immediately. **Keep tab awake**, in a tab's context menu, opts that tab out.
 - The active tab, active media, downloads, and unsaved form edits can prevent sleep. Memory pressure can shorten the idle period.
 - macOS releases the WebKit view and restores its navigation state when it wakes. WebKit can retain a renderer briefly after a tab sleeps. Windows suspends eligible WebView2 views and asks the runtime to reduce their memory use.

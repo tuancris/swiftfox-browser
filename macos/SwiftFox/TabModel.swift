@@ -94,15 +94,16 @@ final class TabModel {
 enum TabSleepTrigger {
     case idle, lowPower, warning, critical, manual
 
-    var idleSeconds: TimeInterval {
-        switch self {
-        case .idle: return 180
-        case .lowPower: return 120
-        case .warning: return 15
-        case .critical, .manual: return 0
+    func idleSeconds(backgroundIndex: Int) -> TimeInterval {
+        let base: TimeInterval = switch self {
+        case .idle: 180
+        case .lowPower: 120
+        case .warning: 15
+        case .critical, .manual: 0
         }
+        // Give the two most recently used background pages the usual grace period.
+        return backgroundIndex >= 2 ? min(60, base) : base
     }
-
 }
 
 struct ClosedTab {

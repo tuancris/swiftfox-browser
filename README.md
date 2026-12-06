@@ -32,7 +32,7 @@ Upgrade from an earlier macOS version by replacing the app in Applications once.
 ## Built to keep fewer pages in memory
 
 - **Load on demand.** SwiftFox restores your tabs and only loads the selected page in each window. If you left the Mac app on a New Tab page, it opens back on that tab.
-- **Sleep inactive tabs.** Eligible background tabs sleep after three minutes, or after two minutes in Low Power Mode or Energy Saver. Use **Sleep background tabs** in the browser menu to skip the wait. SwiftFox unloads the WebKit page on macOS. WebView2 suspends it on Windows.
+- **Sleep inactive tabs.** The two most recently used background pages have a three-minute grace period, or two minutes in Low Power Mode or Energy Saver. Older background pages can sleep after one minute. Use **Sleep background tabs** to skip the wait. SwiftFox unloads the WebKit page on macOS. WebView2 suspends it on Windows.
 - **Keep important tabs awake.** Audio, calls, downloads, and unsaved form input can keep a tab running. You can also right-click a tab and choose **Keep tab awake**.
 - **Use the system's web engine.** macOS uses Swift and WebKit for the browser and its toolbar. Windows uses a Rust/Win32 toolbar and starts WebView2 when a page needs it.
 
@@ -43,7 +43,8 @@ In one macOS test, the app and WebKit processes went from about **204 MB to 66 M
 - Search or enter an address in the omnibox, with suggestions from local history and bookmarks.
 - Reopen closed tabs, keep website sign-ins between launches, and browse with isolated storage in incognito windows.
 - Save passwords to the local vault. Autofill requires choosing an account for the site. Viewing or copying saved passwords requires device authentication on macOS or Windows.
-- Find text on a page, copy the current page link, print, upload files, and view downloads.
+- Find text on a page, print, upload files, and view downloads.
+- Use **Copy clean link** to omit campaign parameters such as `utm_source` and `fbclid` when sharing. **Copy page link** keeps the full URL.
 - Open Developer Tools with **F12** while viewing a page. On Mac keyboards configured for media keys, use **Fn + F12**.
 - Block common ads and trackers with WebKit content rules on macOS.
 
@@ -59,6 +60,7 @@ SwiftFox has no account service, sync, or telemetry. Browsing history, bookmarks
 | `⌘⇧C` | `Ctrl+Shift+C` | Copy page link |
 | `⌘R` | `Ctrl+R` | Reload |
 | `⌃Tab` / `⌃⇧Tab` | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
+| `⌘1–8` / `⌘9` | `Ctrl+1–8` / `Ctrl+9` | Jump to tab by position / last tab |
 | `⌘N` / `⌘⇧N` | `Ctrl+N` / `Ctrl+Shift+N` | New window / incognito window |
 | `⌘⇧B` | `Ctrl+Shift+B` | Toggle bookmarks bar |
 | `⌘Y` | `Ctrl+H` | History |

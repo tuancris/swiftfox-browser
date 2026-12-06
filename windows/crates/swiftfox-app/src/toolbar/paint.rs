@@ -253,7 +253,9 @@ pub fn chrome(dc: HDC, l: &Layout, m: &Model, p: &Palette, f: &Fonts, v: &Visual
                 LABEL,
             );
         }
-        for (index, (r, (title, url))) in l.bookmark_items.iter().zip(&m.bookmarks).enumerate() {
+        for (index, (r, (title, url))) in
+            l.bookmark_items.iter().zip(m.bookmarks.iter()).enumerate()
+        {
             if v.hover == Hit::Bookmark(index) {
                 let fill = if v.pressed == Hit::Bookmark(index) {
                     p.pressed

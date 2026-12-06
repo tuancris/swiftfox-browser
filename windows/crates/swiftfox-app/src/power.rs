@@ -52,7 +52,7 @@ impl SleepPolicy {
             Self::EnergySaver => 120,
             Self::LowMemory => 15,
         };
-        let limit = if index >= 8 { seconds.min(90) } else { seconds };
+        let limit = if index >= 2 { seconds.min(60) } else { seconds };
         idle >= Duration::from_secs(limit)
     }
 }
@@ -66,8 +66,10 @@ mod tests {
         assert!(SleepPolicy::Normal.eligible(0, Duration::from_secs(180)));
         assert!(!SleepPolicy::Normal.eligible(1, Duration::from_secs(179)));
         assert!(SleepPolicy::Normal.eligible(1, Duration::from_secs(180)));
-        assert!(SleepPolicy::Normal.eligible(8, Duration::from_secs(90)));
+        assert!(!SleepPolicy::Normal.eligible(2, Duration::from_secs(59)));
+        assert!(SleepPolicy::Normal.eligible(2, Duration::from_secs(60)));
         assert!(SleepPolicy::EnergySaver.eligible(0, Duration::from_secs(120)));
+        assert!(SleepPolicy::EnergySaver.eligible(2, Duration::from_secs(60)));
         assert!(SleepPolicy::LowMemory.eligible(0, Duration::from_secs(15)));
     }
 }

@@ -45,6 +45,7 @@ pub enum MenuAction {
     Find,
     DevTools,
     CopyPageLink,
+    CopyCleanLink,
     SleepBackgroundTabs,
     Print,
     ClearHistory,
@@ -76,7 +77,7 @@ pub struct Model {
     pub can_bookmark: bool,
     pub bookmarked: bool,
     /// (title, url)
-    pub bookmarks: Vec<(String, String)>,
+    pub bookmarks: Rc<[(String, String)]>,
     pub bookmarks_visible: bool,
     pub bookmarks_pinned: bool,
     pub zoom: f64,

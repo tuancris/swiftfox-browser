@@ -2,6 +2,45 @@
 //! Ported from the macOS SwiftFox architecture (shell + system WebView).
 
 pub mod search {
+    /// Strip common campaign parameters without re-encoding the remaining query or fragment.
+    pub fn clean_page_link(link: &str) -> std::borrow::Cow<'_, str> {
+        use std::borrow::Cow;
+
+        let (before_fragment, fragment) = link.split_once('#').unwrap_or((link, ""));
+        let Some((base, query)) = before_fragment.split_once('?') else {
+            return Cow::Borrowed(link);
+        };
+        let mut fields = query.split('&').filter(|field| {
+            let key = field.split_once('=').map_or(*field, |(key, _)| key);
+            let Ok(key) = urlencoding::decode(key) else {
+                return true;
+            };
+            let key = key.to_ascii_lowercase();
+            !key.starts_with("utm_")
+                && !matches!(key.as_str(), "fbclid" | "gclid" | "msclkid" | "dclid")
+        });
+        let first = fields.next();
+        let mut result = String::with_capacity(link.len());
+        result.push_str(base);
+        if let Some(first) = first {
+            result.push('?');
+            result.push_str(first);
+            for field in fields {
+                result.push('&');
+                result.push_str(field);
+            }
+        }
+        if before_fragment.len() != link.len() {
+            result.push('#');
+            result.push_str(fragment);
+        }
+        if result == link {
+            Cow::Borrowed(link)
+        } else {
+            Cow::Owned(result)
+        }
+    }
+
     /// Resolve omnibox input into a navigable URL.
     /// Same rules as macOS SwiftFox `BrowserViewController.navigate`.
     pub fn resolve_input(input: &str) -> String {
@@ -56,6 +95,35 @@ pub mod search {
             "https://www.google.com/search?q={}",
             urlencoding::encode(trimmed)
         )
+    }
+}
+
+#[cfg(test)]
+mod clean_link_tests {
+    use super::search::clean_page_link;
+
+    #[test]
+    fn strips_campaign_keys_and_preserves_url_structure() {
+        for (original, expected) in [
+            (
+                "https://example.test?UTM_source=x&%67clid=y#topic",
+                "https://example.test#topic",
+            ),
+            (
+                "https://example.test?v=a%2fb+z&fbclid=x&v=&track=ok#?utm_source=keep",
+                "https://example.test?v=a%2fb+z&v=&track=ok#?utm_source=keep",
+            ),
+            (
+                "https://example.test?next=a?b#x",
+                "https://example.test?next=a?b#x",
+            ),
+            (
+                "https://example.test?msclkid=x&dclid=y#",
+                "https://example.test#",
+            ),
+        ] {
+            assert_eq!(clean_page_link(original), expected);
+        }
     }
 }
 

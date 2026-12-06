@@ -223,7 +223,7 @@ pub fn compute(
         let item_h = px(24.0);
         let top = bar.top + (bar.bottom - bar.top - item_h) / 2;
         let mut x = px(8.0);
-        for (title, url) in &model.bookmarks {
+        for (title, url) in model.bookmarks.iter() {
             let label = if title.trim().is_empty() { url } else { title };
             let w = (measure(label) + px(20.0)).min(px(200.0));
             if x + w > width - px(8.0) {
@@ -416,7 +416,7 @@ mod tests {
         let mut m = model(1);
         m.bookmarks_visible = true;
         m.start_page = true;
-        m.bookmarks = vec![("Rust".into(), "https://www.rust-lang.org".into())];
+        m.bookmarks = [("Rust".into(), "https://www.rust-lang.org".into())].into();
         let l = layout(&m, 1200, 1.0);
         assert_eq!(l.chrome_bottom, chrome_height(1.0, true));
         let item = l.bookmark_items[0];

@@ -312,12 +312,10 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
 
     func sleepBackgroundTabs(_ trigger: TabSleepTrigger) {
         let now = ProcessInfo.processInfo.systemUptime
-        let background = tabs.filter { $0 !== active && $0.webView != nil }
+        let background = tabs.filter { $0 !== active && $0.webView != nil && !$0.keepAwake }
             .sorted { $0.lastActive > $1.lastActive }
         for (index, tab) in background.enumerated() {
-            // Keep a shorter grace period for older tabs once a window has many live pages.
-            let idleSeconds = index >= 8 ? min(90, trigger.idleSeconds) : trigger.idleSeconds
-            if now - tab.lastActive >= idleSeconds { checkSleep(tab) }
+            if now - tab.lastActive >= trigger.idleSeconds(backgroundIndex: index) { checkSleep(tab) }
         }
     }
 
@@ -407,6 +405,13 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
         guard tabs.count > 1, let index = tabs.firstIndex(where: { $0 === active }) else { return }
         let next = tabs[(index + step + tabs.count) % tabs.count]
         select(next, focus: next.url == startURL)
+    }
+
+    func selectTab(number: Int) {
+        let index = number == 9 ? tabs.count - 1 : number - 1
+        guard tabs.indices.contains(index) else { return }
+        let tab = tabs[index]
+        select(tab, focus: tab.url == startURL)
     }
 
     private func setURL(_ url: URL, on tab: TabModel) {
@@ -779,10 +784,11 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
         case "find_previous": if findBar == nil { showFindBar() } else { findBar?.findPrevious() }
         case "devtools": showWebInspector()
         case "sleep_background_tabs": sleepBackgroundTabs(.manual)
-        case "copy_page_link":
+        case "copy_page_link", "copy_clean_link":
             guard let url = active?.url, isWebURL(url) else { return }
+            let link = action == "copy_clean_link" ? cleanPageLink(url.absoluteString) : url.absoluteString
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(url.absoluteString, forType: .string)
+            NSPasteboard.general.setString(link, forType: .string)
         case "about": show(.about)
         case "toggle_bookmarks":
             bookmarksPinned.toggle()

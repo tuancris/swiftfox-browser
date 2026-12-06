@@ -245,6 +245,15 @@ fn private_toolbar_navigation_resize_and_background_suspend() {
                         let third = browser.active.unwrap();
                         assert_ne!(third, id);
                         assert!(browser.tabs.values().all(|tab| tab.webview.is_none()));
+                        let cached = Rc::clone(&browser.toolbar_bookmarks);
+                        command(browser, Command::Hotkey(Hotkey::SelectTab(1)), flow);
+                        assert_eq!(browser.active, Some(first));
+                        command(browser, Command::Hotkey(Hotkey::SelectTab(8)), flow);
+                        assert_eq!(browser.active, Some(first));
+                        command(browser, Command::Hotkey(Hotkey::SelectTab(9)), flow);
+                        assert_eq!(browser.active, Some(third));
+                        browser.pump(flow);
+                        assert!(Rc::ptr_eq(&cached, &browser.toolbar_bookmarks));
                         *step = Step::ThirdTab;
                     }
                     Step::ThirdTab => {

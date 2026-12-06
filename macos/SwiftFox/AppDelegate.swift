@@ -214,6 +214,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
 
         let keys = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if keys == [.command], let digit = event.charactersIgnoringModifiers?.first,
+           let number = digit.wholeNumberValue, (1...9).contains(number) {
+            browser.selectTab(number: number)
+            return true
+        }
         if event.keyCode == 48 && (keys == [.control] || keys == [.control, .shift]) {
             browser.handle("cycle_tab", data: ["delta": keys.contains(.shift) ? -1.0 : 1.0])
             return true
@@ -274,6 +279,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         command(file, "Reopen Closed Tab", "reopen_tab", "t", modifiers: [.command, .shift])
         command(file, "Print…", "print", "p")
         command(file, "Copy Page Link", "copy_page_link", "c", modifiers: [.command, .shift])
+        command(file, "Copy Clean Link", "copy_clean_link")
         file.addItem(.separator())
         command(file, "Find…", "find", "f")
         command(file, "Find Next", "find_next", "g")
