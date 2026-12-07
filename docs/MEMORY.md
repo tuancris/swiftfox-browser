@@ -31,6 +31,8 @@ Another 1.4.5 run still had the page loaded at the 110-second sample. These are 
 
 ## Measure on Windows
 
+In one Windows 1.4.8 desktop test, a local page held a 128 MiB JavaScript buffer with each memory page touched. The isolated WebView2 process group used 276.7 MiB of private committed memory while the page was suspended and 122.6 MiB five seconds after its WebView closed. These readings cover the WebView2 processes serving the test window.
+
 Run the PowerShell sampler with one SwiftFox window open and the same pages in each build being compared. Record a sample after all tabs load, then select a blank New Tab and take another sample after at least six minutes.
 
 ```powershell

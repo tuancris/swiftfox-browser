@@ -9,7 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $browserExe = @{ SwiftFox = 'swiftfox'; Chrome = 'chrome'; Edge = 'msedge' }[$Browser]
 $profiles = if ($ProfilePath) {
-    @([IO.Path]::GetFullPath($ProfilePath))
+    @([IO.Path]::GetFullPath($ProfilePath).TrimEnd('\'))
 } elseif ($Browser -eq 'SwiftFox') {
     @(
         (Join-Path $env:LOCALAPPDATA 'SwiftFox\WebView2'),
@@ -17,6 +17,9 @@ $profiles = if ($ProfilePath) {
     )
 } else {
     throw 'Pass -ProfilePath and launch the browser with the same --user-data-dir.'
+}
+if ($Browser -eq 'SwiftFox') {
+    $profiles = @($profiles) + @($profiles | ForEach-Object { Join-Path $_ 'EBWebView' })
 }
 
 $filter = "Name = '$browserExe.exe'"
