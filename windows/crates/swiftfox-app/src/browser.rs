@@ -91,7 +91,7 @@ pub enum UserEvent {
     SleepChecked {
         id: Uuid,
         generation: u64,
-        allowed: bool,
+        state: Option<(String, f64, f64)>,
     },
     Suspended {
         id: Uuid,
@@ -144,6 +144,8 @@ struct TabSurface {
     keep_awake: bool,
     sleeping: bool,
     sleep_pending: bool,
+    sleep_position: Option<(f64, f64)>,
+    restore_scroll: Option<(String, (f64, f64))>,
     active_downloads: Rc<Cell<usize>>,
     activity_generation: u64,
     skip_restore_history: bool,
@@ -486,12 +488,15 @@ impl Browser {
             UserEvent::TestPulse => {}
             UserEvent::Command(command) => self.handle_command(command, control_flow),
             UserEvent::TitleChanged { id, title } => {
-                if let Some(s) = self.tabs.get_mut(&id) {
+                if let Some(s) = self.tabs.get_mut(&id).filter(|s| s.webview.is_some()) {
                     s.tab.title = title;
                 }
                 self.push_chrome_state();
             }
             UserEvent::UrlChanged { id, url } => {
+                if !self.tabs.get(&id).is_some_and(|s| s.webview.is_some()) {
+                    return;
+                }
                 self.note_url(id, url);
                 if self.active == Some(id) {
                     // Enter/leave New Tab → show/hide bookmarks bar automatically
@@ -519,20 +524,35 @@ impl Browser {
                 }
             }
             UserEvent::LoadingChanged { id, loading } => {
-                if let Some(s) = self.tabs.get_mut(&id) {
+                if let Some(s) = self.tabs.get_mut(&id).filter(|s| s.webview.is_some()) {
                     s.tab.is_loading = loading;
                     if loading {
                         s.activity_generation = s.activity_generation.wrapping_add(1);
                         s.sleep_pending = false;
+                        s.sleeping = false;
+                        s.sleep_position = None;
+                        if self.active != Some(id) {
+                            self.next_sleep_scan.get_or_insert(Instant::now());
+                        }
                     }
                 }
                 self.push_chrome_state();
             }
             UserEvent::NavigationFinished { id, page } => {
-                if let Some(s) = self.tabs.get_mut(&id) {
+                if let Some(s) = self.tabs.get_mut(&id).filter(|s| s.webview.is_some()) {
                     s.tab.is_loading = false;
                     let is_restore = std::mem::take(&mut s.skip_restore_history);
+                    let scroll = s.restore_scroll.take();
                     if let Some((url, title)) = page {
+                        if let Some((source, (x, y))) = scroll.filter(|(source, _)| *source == url)
+                        {
+                            if let Some(view) = &s.webview {
+                                let source = json!(source);
+                                let _ = view.evaluate_script(&format!(
+                                    "if (location.href === {source}) scrollTo({{left:{x},top:{y},behavior:'instant'}})"
+                                ));
+                            }
+                        }
                         if s.tab.url == url {
                             s.tab.title = title.clone();
                         }
@@ -577,8 +597,8 @@ impl Browser {
             UserEvent::SleepChecked {
                 id,
                 generation,
-                allowed,
-            } => self.finish_sleep_check(id, generation, allowed),
+                state,
+            } => self.finish_sleep_check(id, generation, state),
             UserEvent::Suspended {
                 id,
                 generation,
@@ -590,6 +610,8 @@ impl Browser {
                         tab.sleep_pending = false;
                         if success {
                             self.push_chrome_state();
+                        } else {
+                            tab.sleep_position = None;
                         }
                     } else if success {
                         if let Some(page) = &tab.webview {
@@ -893,6 +915,8 @@ impl Browser {
                 keep_awake: false,
                 sleeping: false,
                 sleep_pending: false,
+                sleep_position: None,
+                restore_scroll: None,
                 active_downloads: Rc::new(Cell::new(0)),
                 activity_generation: 0,
                 skip_restore_history: false,
@@ -971,6 +995,14 @@ impl Browser {
                 }
                 false
             });
+        let builder = if kind.is_none() {
+            builder.with_initialization_script_for_main_only(
+                include_str!("../assets/youtube-ads.js"),
+                true,
+            )
+        } else {
+            builder
+        };
         let builder = if kind.is_none() && !self.incognito {
             builder.with_initialization_script_for_main_only(
                 include_str!("../assets/password-manager.js"),
@@ -1020,6 +1052,11 @@ impl Browser {
         unsafe { webview.controller().ParentWindow(&mut host)? };
         crate::frame::install_page_background(host);
         let core = unsafe { webview.controller().CoreWebView2()? };
+        if kind.is_none() {
+            if let Err(error) = crate::content_blocker::install(&core) {
+                eprintln!("SwiftFox: could not install ad filters: {error}");
+            }
+        }
         let settings = unsafe { core.Settings()? };
         let needs_messages = kind.is_some() || !self.incognito;
         unsafe {
@@ -1066,6 +1103,7 @@ impl Browser {
         tab.left_at = None;
         tab.sleeping = false;
         tab.sleep_pending = false;
+        tab.sleep_position = None;
         if let Some(page) = &tab.webview {
             wake_webview(page);
             show_page(page);
@@ -1114,15 +1152,28 @@ impl Browser {
         let mut background: Vec<_> = self
             .tabs
             .iter()
-            .filter(|(_, tab)| !tab.sleeping && !tab.keep_awake)
+            .filter(|(_, tab)| tab.webview.is_some() && !tab.keep_awake)
             .filter_map(|(id, tab)| Some((*id, tab.left_at?)))
             .collect();
         background.sort_unstable_by_key(|(_, left)| std::cmp::Reverse(*left));
         let policy = self.system_sleep.policy();
-        let pending = !background.is_empty();
+        let mut pending = false;
         for (index, (id, left)) in background.into_iter().enumerate() {
-            if policy.eligible(index, now.saturating_duration_since(left)) {
-                self.check_sleep(id);
+            let idle = now.saturating_duration_since(left);
+            let tab = &self.tabs[&id];
+            if tab.sleeping {
+                if tab.sleep_position.is_some() {
+                    if policy.may_unload(idle) {
+                        self.unload_tab(id);
+                    } else {
+                        pending = true;
+                    }
+                }
+            } else {
+                pending = true;
+                if policy.eligible(index, idle) {
+                    self.check_sleep(id);
+                }
             }
         }
         self.next_sleep_scan = pending.then(|| now + Duration::from_secs(30));
@@ -1174,20 +1225,20 @@ impl Browser {
         let proxy = self.proxy.clone();
         tab.sleep_pending = page
             .evaluate_script_with_callback(
-                "globalThis.__swiftFoxMaySleep?.() === true",
+                "globalThis.__swiftFoxMaySleep?.() === true ? [location.href, scrollX, scrollY] : null",
                 move |value| {
                     let _ = proxy.send_event(UserEvent::SleepChecked {
                         id,
                         generation,
-                        allowed: value == "true",
+                        state: serde_json::from_str(&value).ok(),
                     });
                 },
             )
             .is_ok();
     }
 
-    fn finish_sleep_check(&mut self, id: Uuid, generation: u64, allowed: bool) {
-        let eligible = allowed && self.may_sleep(id);
+    fn finish_sleep_check(&mut self, id: Uuid, generation: u64, state: Option<(String, f64, f64)>) {
+        let eligible = state.is_some() && self.may_sleep(id);
         let Some(tab) = self
             .tabs
             .get_mut(&id)
@@ -1200,6 +1251,44 @@ impl Browser {
                 .webview
                 .as_ref()
                 .is_some_and(|page| park_webview(page, id, generation, self.proxy.clone()));
+        tab.sleep_position = state.and_then(|(url, x, y)| {
+            (url == tab.tab.url
+                && tab.sleep_pending
+                && tab
+                    .webview
+                    .as_ref()
+                    .is_some_and(|page| can_unload(page, &url)))
+            .then_some((x, y))
+        });
+    }
+
+    fn unload_tab(&mut self, id: Uuid) {
+        let Some(tab) = self.tabs.get_mut(&id) else {
+            return;
+        };
+        let Some(position) = tab.sleep_position.take() else {
+            return;
+        };
+        if self.active == Some(id)
+            || tab.keep_awake
+            || !tab.sleeping
+            || tab.tab.is_loading
+            || tab.active_downloads.get() != 0
+            || !tab.webview.as_ref().is_some_and(|page| {
+                can_unload(page, &tab.tab.url)
+                    && !is_playing_audio(page)
+                    && webview_is_suspended(page)
+            })
+        {
+            return;
+        }
+        tab.restore_scroll = Some((tab.tab.url.clone(), position));
+        tab.skip_restore_history = true;
+        tab.left_at = None;
+        tab.activity_generation = tab.activity_generation.wrapping_add(1);
+        if let Some(page) = tab.webview.take() {
+            self.bury(page);
+        }
     }
 
     pub fn close_active_tab(&mut self, control_flow: &mut ControlFlow) {
@@ -1346,6 +1435,7 @@ impl Browser {
             self.show_selected_tab();
         } else if let Some(tab) = self.tabs.get_mut(&id) {
             tab.skip_restore_history = false;
+            tab.restore_scroll = None;
             if tab
                 .webview
                 .as_ref()
@@ -2085,6 +2175,34 @@ fn history_availability(webview: &WebView) -> (bool, bool) {
     (back.as_bool(), forward.as_bool())
 }
 
+fn can_unload(webview: &WebView, url: &str) -> bool {
+    if !valid_web_url(url) || !webview.url().is_ok_and(|current| current == url) {
+        return false;
+    }
+    let Some(core) = webview_core(webview) else {
+        return false;
+    };
+    // A new WebView starts with an empty navigation stack.
+    let mut back = Default::default();
+    let mut forward = Default::default();
+    unsafe {
+        core.CanGoBack(&mut back)
+            .and(core.CanGoForward(&mut forward))
+    }
+    .is_ok()
+        && !back.as_bool()
+        && !forward.as_bool()
+}
+
+fn webview_is_suspended(webview: &WebView) -> bool {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+    let mut suspended = Default::default();
+    webview_core(webview)
+        .and_then(|core| core.cast::<ICoreWebView2_3>().ok())
+        .is_some_and(|core| unsafe { core.IsSuspended(&mut suspended) }.is_ok())
+        && suspended.as_bool()
+}
+
 fn is_playing_audio(webview: &WebView) -> bool {
     use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8;
     use windows::core::Interface;
@@ -2230,9 +2348,7 @@ fn park_webview(
     generation: u64,
     proxy: EventLoopProxy<UserEvent>,
 ) -> bool {
-    use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2_19, ICoreWebView2_3, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
-    };
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
     use webview2_com::TrySuspendCompletedHandler;
     use windows::core::Interface;
 
@@ -2242,10 +2358,6 @@ fn park_webview(
     let Ok(suspendable) = core.cast::<ICoreWebView2_3>() else {
         return false;
     };
-    if let Ok(memory) = core.cast::<ICoreWebView2_19>() {
-        let _ =
-            unsafe { memory.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW) };
-    }
     let handler = TrySuspendCompletedHandler::create(Box::new(move |result, suspended| {
         let _ = proxy.send_event(UserEvent::Suspended {
             id,
@@ -2258,26 +2370,9 @@ fn park_webview(
 }
 
 fn wake_webview(webview: &WebView) {
-    #[cfg(target_os = "windows")]
-    {
-        use webview2_com::Microsoft::Web::WebView2::Win32::{
-            ICoreWebView2_19, ICoreWebView2_3, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
-        };
-        use windows::core::Interface;
-        use wry::WebViewExtWindows;
-
-        let controller = webview.controller();
-        let Ok(core) = (unsafe { controller.CoreWebView2() }) else {
-            return;
-        };
-        if let Ok(wv) = core.cast::<ICoreWebView2_3>() {
-            let _ = unsafe { wv.Resume() };
-        }
-        if let Ok(wv) = core.cast::<ICoreWebView2_19>() {
-            let _ = unsafe {
-                wv.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL)
-            };
-        }
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+    if let Some(core) = webview_core(webview).and_then(|core| core.cast::<ICoreWebView2_3>().ok()) {
+        let _ = unsafe { core.Resume() };
     }
 }
 

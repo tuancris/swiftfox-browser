@@ -26,7 +26,19 @@ Another 1.4.5 run still had the page loaded at the 110-second sample. These are 
 - Starting in 1.4.5, older background pages are eligible after one minute. The two most recently used background pages wait three minutes in normal mode or two minutes in Low Power Mode or Energy Saver. Periodic scans can add up to about 30 seconds under typical conditions.
 - **Sleep background tabs** tries eligible background tabs immediately. **Keep tab awake**, in a tab's context menu, opts that tab out.
 - The active tab, active media, downloads, and unsaved form edits can prevent sleep. Memory pressure can shorten the idle period.
-- macOS releases the WebKit view and restores its navigation state when it wakes. WebKit can retain a renderer briefly after a tab sleeps. Windows suspends eligible WebView2 views and asks the runtime to reduce their memory use.
+- macOS releases the WebKit view and restores its navigation state when it wakes. WebKit can retain a renderer briefly after a tab sleeps.
+- Starting in Windows 1.4.8, SwiftFox first suspends eligible WebView2 pages. It can then unload sleeping HTTP(S) pages after five minutes in the background, three minutes in Energy Saver, or 15 seconds under Windows memory pressure. Scans can add some delay. Tabs with Back or Forward history stay suspended. Selecting an unloaded tab reloads its URL and attempts to restore the page's scroll position.
+
+## Measure on Windows
+
+Run the PowerShell sampler with one SwiftFox window open and the same pages in each build being compared. Record a sample after all tabs load, then select a blank New Tab and take another sample after at least six minutes.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File windows\measure-memory.ps1 -Label loaded -CsvPath memory.csv
+powershell -ExecutionPolicy Bypass -File windows\measure-memory.ps1 -Label after-idle -CsvPath memory.csv
+```
+
+The sampler includes SwiftFox and the WebView2 processes associated with its profiles. `PrivateMiB` measures private committed memory. `WorkingSetMiB` sums resident working sets, which can count shared pages more than once. To compare with Chrome or Edge, launch that browser with a dedicated `--user-data-dir` and pass the same directory as `-ProfilePath` with `-Browser Chrome` or `-Browser Edge`. For an isolated SwiftFox run using `WEBVIEW2_USER_DATA_FOLDER`, pass that directory as `-ProfilePath`.
 
 ## Repeat a measurement
 

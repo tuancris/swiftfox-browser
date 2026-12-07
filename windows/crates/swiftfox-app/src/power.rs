@@ -46,6 +46,15 @@ pub enum SleepPolicy {
 }
 
 impl SleepPolicy {
+    pub fn may_unload(&self, idle: Duration) -> bool {
+        let seconds = match self {
+            Self::Normal => 300,
+            Self::EnergySaver => 180,
+            Self::LowMemory => 15,
+        };
+        idle >= Duration::from_secs(seconds)
+    }
+
     pub fn eligible(&self, index: usize, idle: Duration) -> bool {
         let seconds = match self {
             Self::Normal => 180,
@@ -71,5 +80,17 @@ mod tests {
         assert!(SleepPolicy::EnergySaver.eligible(0, Duration::from_secs(120)));
         assert!(SleepPolicy::EnergySaver.eligible(2, Duration::from_secs(60)));
         assert!(SleepPolicy::LowMemory.eligible(0, Duration::from_secs(15)));
+    }
+
+    #[test]
+    fn unloading_responds_to_energy_saver_and_memory_pressure() {
+        for (policy, seconds) in [
+            (SleepPolicy::Normal, 300),
+            (SleepPolicy::EnergySaver, 180),
+            (SleepPolicy::LowMemory, 15),
+        ] {
+            assert!(!policy.may_unload(Duration::from_secs(seconds - 1)));
+            assert!(policy.may_unload(Duration::from_secs(seconds)));
+        }
     }
 }

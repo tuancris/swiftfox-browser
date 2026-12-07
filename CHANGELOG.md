@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.8
+
+- Windows: Unload eligible sleeping tabs after five minutes, or sooner in Energy Saver or under memory pressure. Reopening an unloaded tab reloads the page and restores its scroll position. Tabs with Back or Forward history stay suspended.
+- Windows: Block requests to known advertising hosts and filter dedicated YouTube ad endpoints.
+
 ## 1.4.7
 
 - Windows: Keep maximized browser windows within the monitor work area so the taskbar stays available.

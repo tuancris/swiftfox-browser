@@ -32,7 +32,7 @@ Upgrade from an earlier macOS version by replacing the app in Applications once.
 ## Built to keep fewer pages in memory
 
 - **Load on demand.** SwiftFox restores your tabs and only loads the selected page in each window. If you left the Mac app on a New Tab page, it opens back on that tab.
-- **Sleep inactive tabs.** The two most recently used background pages have a three-minute grace period, or two minutes in Low Power Mode or Energy Saver. Older background pages can sleep after one minute. Use **Sleep background tabs** to skip the wait. SwiftFox unloads the WebKit page on macOS. WebView2 suspends it on Windows.
+- **Sleep inactive tabs.** The two most recently used background pages have a three-minute grace period, or two minutes in Low Power Mode or Energy Saver. Older background pages can sleep after one minute. Use **Sleep background tabs** to skip the wait. On Windows, SwiftFox suspends background pages first and later unloads eligible sleeping pages to free more memory.
 - **Keep important tabs awake.** Audio, calls, downloads, and unsaved form input can keep a tab running. You can also right-click a tab and choose **Keep tab awake**.
 - **Use the system's web engine.** macOS uses Swift and WebKit for the browser and its toolbar. Windows uses a Rust/Win32 toolbar and starts WebView2 when a page needs it.
 

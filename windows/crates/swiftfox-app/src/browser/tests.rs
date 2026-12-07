@@ -1,6 +1,8 @@
 use super::*;
 use crate::ui_dispatch::UiDispatch;
 use std::cell::RefCell;
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::rc::Rc;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -115,17 +117,12 @@ fn private_toolbar_navigation_resize_and_background_suspend() {
     let profile = std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").expect("isolated test profile");
     let profile = std::path::PathBuf::from(profile);
     std::fs::create_dir_all(&profile).unwrap();
-    let fixture = |name: &str| {
-        let path = profile.join(format!("{name}.html"));
-        std::fs::write(
-            &path,
-            format!("<!doctype html><title>{name}</title><p>{name}</p>"),
-        )
-        .unwrap();
-        url::Url::from_file_path(path).unwrap().to_string()
-    };
-    let page_a = fixture("page-a");
-    let page_b = fixture("page-b");
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let address = listener.local_addr().unwrap();
+    let page_a = format!("http://{address}/page-a");
+    let page_b = format!("http://{address}/page-b");
+    let unload_page = format!("http://{address}/unload");
     let ui = Rc::new(UiDispatch::new());
     let message_ui = Rc::clone(&ui);
     let mut event_loop = EventLoopBuilder::<UserEvent>::with_user_event()
@@ -165,6 +162,31 @@ fn private_toolbar_navigation_resize_and_background_suspend() {
     }
     let timeout = Instant::now() + Duration::from_secs(30);
     let done = Arc::new(AtomicBool::new(false));
+    let stop_server = Arc::clone(&done);
+    let server = std::thread::spawn(move || {
+        while !stop_server.load(Ordering::Relaxed) {
+            let Ok((mut stream, _)) = listener.accept() else {
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            };
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
+            let mut request = [0; 4096];
+            let Ok(size) = stream.read(&mut request) else {
+                continue;
+            };
+            let unload = request[..size].starts_with(b"GET /unload ");
+            let body = if unload {
+                "<!doctype html><title>Unload fixture</title><body style='height:3000px'>Unload fixture</body>"
+            } else {
+                "<!doctype html><title>Navigation fixture</title><p>Navigation fixture</p>"
+            };
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
     let stop = Arc::clone(&done);
     let pulse = std::thread::spawn(move || {
         while !stop.load(Ordering::Relaxed) && Instant::now() < timeout + Duration::from_secs(1) {
@@ -189,6 +211,10 @@ fn private_toolbar_navigation_resize_and_background_suspend() {
         DuplicateMenu,
         DuplicateOpened(Uuid),
         Suspend,
+        PrepareUnload,
+        ScrollSet,
+        Unload,
+        Reloaded,
         Bookmarks,
         BookmarkButton,
         Maximized,
@@ -201,6 +227,7 @@ fn private_toolbar_navigation_resize_and_background_suspend() {
     }
     let state = Rc::new(RefCell::new((Step::Toolbar, true, None)));
     let rendered = Arc::new(AtomicBool::new(false));
+    let scroll_restored = Arc::new(AtomicBool::new(false));
 
     event_loop.run_return(|event, _, flow| {
         *flow = ui.control_flow();
@@ -224,11 +251,14 @@ fn private_toolbar_navigation_resize_and_background_suspend() {
         if matches!(event, UserEvent::DispatchWake) {
             return;
         }
+        let test_pulse = matches!(event, UserEvent::TestPulse);
         let state = Rc::clone(&state);
         let recovered = Rc::clone(&recovered);
         let rendered = Arc::clone(&rendered);
+        let scroll_restored = Arc::clone(&scroll_restored);
         let page_a = page_a.clone();
         let page_b = page_b.clone();
+        let unload_page = unload_page.clone();
         ui.enqueue(move |browser, flow| {
             let mut state = state.borrow_mut();
             let (step, ready, second) = &mut *state;
@@ -327,14 +357,54 @@ fn private_toolbar_navigation_resize_and_background_suspend() {
                         *second = Some(previous);
                         *step = Step::Suspend;
                     },
-                    Step::Suspend if suspended(&browser.tabs[&second.unwrap()]) => {
+                    Step::Suspend if browser.tabs[&second.unwrap()].sleeping => {
                         let suspended_tab = second.unwrap();
+                        assert!(suspended(&browser.tabs[&suspended_tab]));
+                        assert!(browser.tabs[&suspended_tab].sleep_position.is_none());
                         browser.select_tab(suspended_tab);
                         assert!(!suspended(&browser.tabs[&suspended_tab]));
-
+                        browser.new_tab(Some(unload_page.clone()));
+                        *step = Step::PrepareUnload;
+                    }
+                    Step::PrepareUnload if tab.tab.url == unload_page => {
+                        tab.webview.as_ref().unwrap().evaluate_script_with_callback(
+                            "window.scrollTo(0, 800); scrollY",
+                            move |result| rendered.store(result == "800", Ordering::Relaxed),
+                        ).unwrap();
+                        *step = Step::ScrollSet;
+                    }
+                    Step::ScrollSet if rendered.swap(false, Ordering::Relaxed) => {
+                        *second = Some(id);
+                        browser.select_tab(first);
+                        command(browser, Command::Menu(MenuAction::SleepBackgroundTabs), flow);
+                        *step = Step::Unload;
+                    }
+                    Step::Unload if browser.tabs[&second.unwrap()].sleeping => {
+                        let unloaded = second.unwrap();
+                        browser.scan_background_tabs(Instant::now() + Duration::from_secs(360));
+                        let tab = &browser.tabs[&unloaded];
+                        assert!(tab.webview.is_none());
+                        assert_eq!(tab.tab.title, "Unload fixture");
+                        assert_eq!(tab.tab.url, unload_page);
+                        assert_eq!(tab.restore_scroll, Some((unload_page.clone(), (0.0, 800.0))));
+                        browser.select_tab(unloaded);
+                        assert!(browser.tabs[&unloaded].webview.is_some());
+                        *step = Step::Reloaded;
+                    }
+                    Step::Reloaded if tab.tab.url == unload_page && scroll_restored.load(Ordering::Relaxed) => {
                         let rows = r#"<div class="row"><button type="button" data-url="https://example.test">Delete</button></div>"#;
                         browser.open_tab(BOOKMARKS_PAGE.to_owned(), TabLoad::Bookmarks(bookmarks_document(rows)));
                         *step = Step::Bookmarks;
+                    }
+                    Step::Reloaded if tab.tab.url == unload_page && test_pulse => {
+                        tab.webview.as_ref().unwrap().evaluate_script_with_callback(
+                            "scrollY",
+                            move |result| {
+                                if result == "800" {
+                                    scroll_restored.store(true, Ordering::Relaxed);
+                                }
+                            },
+                        ).unwrap();
                     }
                     Step::Bookmarks if tab.tab.url == BOOKMARKS_PAGE => {
                         tab.webview.as_ref().unwrap().evaluate_script_with_callback(
@@ -391,6 +461,7 @@ fn private_toolbar_navigation_resize_and_background_suspend() {
     });
     done.store(true, Ordering::Relaxed);
     pulse.join().unwrap();
+    server.join().unwrap();
     let state = state.borrow();
     assert!(
         matches!(state.0, Step::Done),

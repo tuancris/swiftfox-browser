@@ -54,8 +54,9 @@ A Cargo workspace:
 | `swiftfox-core` | Omnibox input → URL or Google search, tab model. Pure Rust, unit-tested on every OS |
 | `swiftfox-storage` | History and bookmarks as JSON with file locking, safe across multiple windows |
 
-Background tabs are suspended with `ICoreWebView2_3::TrySuspend` after setting the memory usage target
-to low, and resumed when selected.
+SwiftFox suspends inactive pages with `ICoreWebView2_3::TrySuspend`. After the longer idle period,
+it closes eligible sleeping WebView2 controllers and retains their tab metadata. Selecting one of
+these tabs builds a new controller and reloads the saved URL.
 
 **Toolbar ↔ browser.** The toolbar keeps a `Model` (tabs, address, back/forward state, bookmarks) that the
 browser replaces after each change. Clicks and keys in the toolbar become `Command`s sent through the event

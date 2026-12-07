@@ -6,6 +6,7 @@
 #![windows_subsystem = "windows"]
 
 mod browser;
+mod content_blocker;
 mod findbar;
 mod frame;
 mod hotkeys;
