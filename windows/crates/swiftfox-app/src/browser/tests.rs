@@ -48,6 +48,12 @@ fn assert_webview_layout(browser: &Browser, maximized: bool) {
                     .as_bool()
             );
         }
+        let mut outer = RECT::default();
+        unsafe { GetWindowRect(root, &mut outer).unwrap() };
+        assert_eq!(
+            outer, info.rcWork,
+            "maximized outer HWND must leave the taskbar visible"
+        );
         assert_eq!(origin.x, info.rcWork.left);
         assert_eq!(origin.y, info.rcWork.top);
         assert_eq!(size.width as i32, info.rcWork.right - info.rcWork.left);
@@ -172,6 +178,8 @@ fn private_toolbar_navigation_resize_and_background_suspend() {
     #[derive(Debug)]
     enum Step {
         Toolbar,
+        StartPageMaximized,
+        StartPageRestored,
         NewTab,
         ThirdTab,
         FirstPage,
@@ -233,6 +241,19 @@ fn private_toolbar_navigation_resize_and_background_suspend() {
                         assert!(recovered.get(), "the window timer must recover a dropped dispatch message");
                         assert!(Browser::is_new_tab_page(&tab.tab.url));
                         assert!(tab.webview.is_none());
+                        click_caption_button(browser, 69.0);
+                        *step = Step::StartPageMaximized;
+                    }
+                    Step::StartPageMaximized if frame::is_maximized(browser.window()) => {
+                        browser.resize();
+                        assert_webview_layout(browser, true);
+                        click_caption_button(browser, 69.0);
+                        *step = Step::StartPageRestored;
+                    }
+                    Step::StartPageRestored if !frame::is_maximized(browser.window()) &&
+                        frame::client_size(browser.window()) == Some(original_size) => {
+                        browser.resize();
+                        assert_webview_layout(browser, false);
                         browser.set_zoom(1.2);
                         command(browser, Command::NewTab, flow);
 

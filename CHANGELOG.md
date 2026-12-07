@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.7
+
+- Windows: Keep maximized browser windows within the monitor work area so the taskbar stays available.
+
 ## 1.4.6
 
 - macOS: Full-screen tabs use the left edge while the window controls are hidden and make room when the controls reappear.

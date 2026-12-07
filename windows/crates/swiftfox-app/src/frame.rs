@@ -1,27 +1,24 @@
 //! Drop the native Windows title bar so tabs sit on the top edge, like Chrome.
 //! Keep a thin resize border (WS_THICKFRAME) via WM_NCCALCSIZE.
 
-use std::sync::atomic::{AtomicIsize, Ordering};
 use tao::window::Window;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    FillRect, GetMonitorInfoW, GetStockObject, MonitorFromRect, HBRUSH, HDC, MONITORINFO,
+    FillRect, GetMonitorInfoW, GetStockObject, MonitorFromWindow, HBRUSH, HDC, MONITORINFO,
     MONITOR_DEFAULTTONEAREST, WHITE_BRUSH,
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
-use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, IsIconic, IsZoomed, WM_ERASEBKGND};
-
-static OLD_WNDPROC: AtomicIsize = AtomicIsize::new(0);
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, IsIconic, IsZoomed, MINMAXINFO, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_NCCALCSIZE,
+};
 
 const GWL_STYLE: i32 = -16;
-const GWLP_WNDPROC: i32 = -4;
 const WS_CAPTION: isize = 0x00C0_0000;
 const WS_THICKFRAME: isize = 0x0004_0000;
 const WS_MINIMIZEBOX: isize = 0x0002_0000;
 const WS_MAXIMIZEBOX: isize = 0x0001_0000;
 const WS_SYSMENU: isize = 0x0008_0000;
 const WS_CLIPCHILDREN: isize = 0x0200_0000;
-const WM_NCCALCSIZE: u32 = 0x0083;
 const SWP_NOMOVE: u32 = 0x0002;
 const SWP_NOSIZE: u32 = 0x0001;
 const SWP_NOZORDER: u32 = 0x0004;
@@ -30,8 +27,6 @@ const SWP_FRAMECHANGED: u32 = 0x0020;
 extern "system" {
     fn GetWindowLongPtrW(hwnd: isize, index: i32) -> isize;
     fn SetWindowLongPtrW(hwnd: isize, index: i32, new: isize) -> isize;
-    fn CallWindowProcW(prev: isize, hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize;
-    fn DefWindowProcW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize;
     fn SetWindowPos(
         hwnd: isize,
         insert_after: isize,
@@ -43,42 +38,47 @@ extern "system" {
     ) -> i32;
 }
 
-unsafe extern "system" fn wnd_proc(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize {
-    if msg == WM_ERASEBKGND && erase_background(HWND(hwnd as _), WPARAM(wparam)) {
-        return 1;
-    }
-
-    if msg == WM_NCCALCSIZE && wparam != 0 && lparam != 0 {
-        // First field of NCCALCSIZE_PARAMS is rgrc[0] (the proposed client rect).
-        // Leave the top flush so there is no caption row. Keep a 1px resize border
-        // on the other edges, except when maximized.
-        let rect = &mut *(lparam as *mut RECT);
-        if !IsZoomed(HWND(hwnd as _)).as_bool() {
-            rect.left += 1;
-            rect.right -= 1;
-            rect.bottom -= 1;
-        } else {
-            let monitor = MonitorFromRect(rect, MONITOR_DEFAULTTONEAREST);
+unsafe extern "system" fn wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _: usize,
+    _: usize,
+) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND if erase_background(hwnd, wparam) => return LRESULT(1),
+        WM_GETMINMAXINFO if lparam.0 != 0 => {
+            // Let tao set the normal resize constraints first.
+            let result = DefSubclassProc(hwnd, msg, wparam, lparam);
+            let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
             let mut info = MONITORINFO {
                 cbSize: std::mem::size_of::<MONITORINFO>() as u32,
                 ..Default::default()
             };
             if GetMonitorInfoW(monitor, &mut info).as_bool() {
-                rect.left = rect.left.max(info.rcWork.left);
-                rect.top = rect.top.max(info.rcWork.top);
-                rect.right = rect.right.min(info.rcWork.right);
-                rect.bottom = rect.bottom.min(info.rcWork.bottom);
+                // Keep the outer window out of the taskbar area as well as its client.
+                // A screen-sized outer HWND can make the shell hide the taskbar.
+                let limits = &mut *(lparam.0 as *mut MINMAXINFO);
+                limits.ptMaxPosition.x = info.rcWork.left - info.rcMonitor.left;
+                limits.ptMaxPosition.y = info.rcWork.top - info.rcMonitor.top;
+                limits.ptMaxSize.x = info.rcWork.right - info.rcWork.left;
+                limits.ptMaxSize.y = info.rcWork.bottom - info.rcWork.top;
             }
+            return result;
         }
-        return 0;
+        WM_NCCALCSIZE if wparam.0 != 0 && lparam.0 != 0 => {
+            let rect = &mut *(lparam.0 as *mut RECT);
+            if !IsZoomed(hwnd).as_bool() {
+                rect.left += 1;
+                rect.right -= 1;
+                rect.bottom -= 1;
+            }
+            return LRESULT(0);
+        }
+        _ => {}
     }
-
-    let old = OLD_WNDPROC.load(Ordering::Relaxed);
-    if old != 0 {
-        CallWindowProcW(old, hwnd, msg, wparam, lparam)
-    } else {
-        DefWindowProcW(hwnd, msg, wparam, lparam)
-    }
+    DefSubclassProc(hwnd, msg, wparam, lparam)
 }
 
 pub(crate) fn hwnd(window: &Window) -> HWND {
@@ -113,8 +113,7 @@ pub fn install(window: &Window) {
         style |= WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN;
         SetWindowLongPtrW(hwnd, GWL_STYLE, style);
 
-        let prev = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, wnd_proc as *const () as isize);
-        OLD_WNDPROC.store(prev, Ordering::Relaxed);
+        let _ = SetWindowSubclass(HWND(hwnd as _), Some(wnd_proc), 1, 0);
 
         SetWindowPos(
             hwnd,
